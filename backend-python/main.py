@@ -8524,59 +8524,121 @@ async def save_announcement(request: Request, authorization: Optional[str] = Hea
 
 # ========== Per-Service Maintenance Status ==========
 
+_service_upstream_cache = {"ts": 0.0, "data": None}
+_SERVICE_UPSTREAM_CACHE_TTL = 20.0
+
+
+async def _probe_upixel_health(pixel_cfg: dict):
+    if not pixel_cfg.get("enabled"):
+        return False, "未启用"
+    if not pixel_cfg.get("apiKey"):
+        return False, "未配置 API Key"
+    base_url = pixel_cfg.get("baseUrl", "https://iqless.icu")
+    api_key = pixel_cfg.get("apiKey", "")
+    try:
+        async with httpx.AsyncClient(timeout=3) as client:
+            h_resp = await client.get(f"{base_url}/api/health")
+            if h_resp.status_code != 200:
+                return False, "API 离线"
+            h_data = h_resp.json()
+            if h_data.get("status") not in ("ok", "healthy"):
+                return False, "API 离线"
+            q_resp = await client.get(f"{base_url}/api/key/quota", headers={"X-API-Key": api_key})
+            if q_resp.status_code == 200:
+                return True, ""
+            b_resp = await client.get(f"{base_url}/api/balance", headers={"X-API-Key": api_key})
+            if b_resp.status_code == 200:
+                b_data = b_resp.json()
+                bal = b_data.get("balance", b_data.get("credits", 0))
+                if bal and bal > 0:
+                    return True, ""
+                return False, "API 余额不足"
+            return True, ""
+    except Exception:
+        return False, "无法连接 API"
+
+
+async def _probe_kpixel_health(kpixel_cfg: dict, manual_disabled: bool):
+    if manual_disabled:
+        return False, "管理员手动维护中"
+    if not kpixel_cfg.get("enabled"):
+        return False, "未启用"
+    if not kpixel_cfg.get("cdkey"):
+        return False, "未配置 CDKey"
+    try:
+        async with httpx.AsyncClient(timeout=3) as client:
+            resp = await client.post(kpixel_cfg.get("baseUrl", ""), json={
+                "action": "get_balance",
+                "cdkey": kpixel_cfg.get("cdkey", ""),
+            })
+            if resp.status_code == 200:
+                data = resp.json()
+                remaining = data.get("remaining_uses", data.get("balance", 0))
+                if remaining and remaining > 0:
+                    return True, ""
+                return False, "API 余额不足"
+            return False, "API 离线"
+    except Exception:
+        return False, "无法连接 API"
+
+
+async def _probe_vpixel_health(vpixel_cfg: dict, manual_disabled: bool):
+    if manual_disabled:
+        return False, "管理员手动维护中"
+    if not vpixel_cfg.get("enabled"):
+        return False, "未启用"
+    _vpc_count = database.get_connection().execute(
+        "SELECT COUNT(*) FROM vpixel_cards WHERE status='available'"
+    ).fetchone()[0]
+    if _vpc_count == 0:
+        return False, "无可用卡密"
+    try:
+        async with httpx.AsyncClient(timeout=3) as client:
+            resp = await client.get(f"{vpixel_cfg.get('baseUrl', 'http://1688ai.vip')}/tasks/get_queue_up")
+            if resp.status_code == 200:
+                return True, ""
+            return False, "API 离线"
+    except Exception:
+        return False, "无法连接 API"
+
+
 @app.get("/api/service-status")
-async def get_service_status():
+async def get_service_status(manual_only: bool = False):
     """Public: get per-service availability (auto-detect + manual override)."""
     import config_manager
     config = config_manager.get_config()
     manual = config.get("serviceMaintenance", {})
 
-    # --- UPixel auto-detect ---
-    upixel_ok = False
-    upixel_reason = ""
-    pixel_cfg = config.get("pixelApi", {})
-    if not pixel_cfg.get("enabled"):
-        upixel_reason = "未启用"
-    elif not pixel_cfg.get("apiKey"):
-        upixel_reason = "未配置 API Key"
+    if manual_only:
+        return {"manual": manual}
+
+    now_ts = time.time()
+    cached = _service_upstream_cache.get("data")
+    if cached and (now_ts - _service_upstream_cache.get("ts", 0.0)) < _SERVICE_UPSTREAM_CACHE_TTL:
+        upixel_ok, upixel_reason = cached["upixel"]
+        kpixel_ok, kpixel_reason = cached["kpixel"]
+        vpixel_ok, vpixel_reason = cached["vpixel"]
     else:
-        try:
-            async with httpx.AsyncClient(timeout=5) as client:
-                h_resp = await client.get(f"{pixel_cfg.get('baseUrl', 'https://iqless.icu')}/api/health")
-                if h_resp.status_code == 200:
-                    h_data = h_resp.json()
-                    if h_data.get("status") in ("ok", "healthy"):
-                        # Check quota first, fallback to balance
-                        q_resp = await client.get(
-                            f"{pixel_cfg.get('baseUrl', 'https://iqless.icu')}/api/key/quota",
-                            headers={"X-API-Key": pixel_cfg.get("apiKey", "")}
-                        )
-                        if q_resp.status_code == 200:
-                            upixel_ok = True
-                            upixel_reason = ""
-                        else:
-                            # Check balance
-                            b_resp = await client.get(
-                                f"{pixel_cfg.get('baseUrl', 'https://iqless.icu')}/api/balance",
-                                headers={"X-API-Key": pixel_cfg.get("apiKey", "")}
-                            )
-                            if b_resp.status_code == 200:
-                                b_data = b_resp.json()
-                                bal = b_data.get("balance", b_data.get("credits", 0))
-                                if bal and bal > 0:
-                                    upixel_ok = True
-                                else:
-                                    upixel_reason = "API 余额不足"
-                            else:
-                                # Instead of failing, assume the API is up but doesn't implement balance checking
-                                upixel_ok = True
-                                upixel_reason = ""
-                    else:
-                        upixel_reason = "API 离线"
-                else:
-                    upixel_reason = "API 离线"
-        except Exception:
-            upixel_reason = "无法连接 API"
+        pixel_cfg = config.get("pixelApi", {})
+        kpixel_cfg = config.get("kpixelApi", {})
+        vpixel_cfg = config.get("vpixelApi", {})
+        (upixel_ok, upixel_reason), (kpixel_ok, kpixel_reason), (vpixel_ok, vpixel_reason) = await asyncio.gather(
+            _probe_upixel_health(pixel_cfg),
+            _probe_kpixel_health(kpixel_cfg, bool(manual.get("kpixel"))),
+            _probe_vpixel_health(vpixel_cfg, bool(manual.get("vpixel"))),
+        )
+        _service_upstream_cache["ts"] = now_ts
+        _service_upstream_cache["data"] = {
+            "upixel": (upixel_ok, upixel_reason),
+            "kpixel": (kpixel_ok, kpixel_reason),
+            "vpixel": (vpixel_ok, vpixel_reason),
+        }
+
+    # Re-apply manual overrides immediately even when upstream probe is cached
+    if manual.get("kpixel"):
+        kpixel_ok, kpixel_reason = False, "管理员手动维护中"
+    if manual.get("vpixel"):
+        vpixel_ok, vpixel_reason = False, "管理员手动维护中"
 
     def _status_flags(val):
         if val in ("hidden", "delisted"):
@@ -8604,61 +8666,6 @@ async def get_service_status():
     upixel_jio_reason = ("该服务已下架" if jio_hidden else "管理员手动维护中") if jio_maint else upixel_reason
     upixel_three_month_reason = ("该服务已下架" if three_month_hidden else "管理员手动维护中") if three_month_maint else upixel_reason
     upixel_sheerid_reason = ("该服务已下架" if sheerid_hidden else "管理员手动维护中") if sheerid_maint else upixel_reason
-
-    # --- KPixel auto-detect ---
-    kpixel_ok = False
-    kpixel_reason = ""
-    kpixel_cfg = config.get("kpixelApi", {})
-    if manual.get("kpixel"):
-        kpixel_reason = "管理员手动维护中"
-    elif not kpixel_cfg.get("enabled"):
-        kpixel_reason = "未启用"
-    elif not kpixel_cfg.get("cdkey"):
-        kpixel_reason = "未配置 CDKey"
-    else:
-        try:
-            async with httpx.AsyncClient(timeout=5) as client:
-                resp = await client.post(kpixel_cfg.get("baseUrl", ""), json={
-                    "action": "get_balance",
-                    "cdkey": kpixel_cfg.get("cdkey", ""),
-                })
-                if resp.status_code == 200:
-                    data = resp.json()
-                    remaining = data.get("remaining_uses", data.get("balance", 0))
-                    if remaining and remaining > 0:
-                        kpixel_ok = True
-                    else:
-                        kpixel_reason = "API 余额不足"
-                else:
-                    kpixel_reason = "API 离线"
-        except Exception:
-            kpixel_reason = "无法连接 API"
-
-    # --- VPixel auto-detect (shares 高级验证 tier with KPixel) ---
-    vpixel_ok = False
-    vpixel_reason = ""
-    vpixel_cfg = config.get("vpixelApi", {})
-    if manual.get("vpixel"):
-        vpixel_reason = "管理员手动维护中"
-    elif not vpixel_cfg.get("enabled"):
-        vpixel_reason = "未启用"
-    else:
-        # Check card pool for available cards
-        _vpc_count = database.get_connection().execute(
-            "SELECT COUNT(*) FROM vpixel_cards WHERE status='available'"
-        ).fetchone()[0]
-        if _vpc_count == 0:
-            vpixel_reason = "无可用卡密"
-        else:
-            try:
-                async with httpx.AsyncClient(timeout=5) as client:
-                    resp = await client.get(f"{vpixel_cfg.get('baseUrl', 'http://1688ai.vip')}/tasks/get_queue_up")
-                    if resp.status_code == 200:
-                        vpixel_ok = True
-                    else:
-                        vpixel_reason = "API 离线"
-            except Exception:
-                vpixel_reason = "无法连接 API"
 
     # --- YPixel auto-detect (for admin diagnostics only) ---
     ypixel_ok = False
@@ -9097,7 +9104,7 @@ async def _pixel_job_sweep():
                     row_via = row["via"] or ""
                     if "sheerid" in row_via:
                         sse_source = "pixel_sheerid"
-                    elif "three_month" in row_via or "3month" in row_via:
+                    elif "three_month" in row_via or "3month" in row_via or "xiaomi" in row_via:
                         sse_source = "pixel_three_month"
                     elif "jio" in row_via:
                         sse_source = "pixel_jio"
@@ -9437,7 +9444,7 @@ async def _resume_pending_pixel_task(task_id: str, payload: dict):
     email = payload.get("email", "")
     if mode == "sheerid":
         sse_source = "pixel_sheerid"
-    elif mode in ("3-Month", "three_month", "3month"):
+    elif _is_three_month_mode(mode):
         sse_source = "pixel_three_month"
     elif mode == "jio":
         sse_source = "pixel_jio"
@@ -9470,7 +9477,7 @@ async def _resume_pending_pixel_task(task_id: str, payload: dict):
             if mode == "sheerid" or sse_source == "pixel_sheerid":
                 success_text = f"✅ SheerID 验证成功: {url}" if url else f"✅ {result_msg or 'SheerID 验证成功'}"
                 display_msg = "✅ SheerID 验证成功（重启恢复）"
-            elif "3-Month" in result_msg or mode in ("3-Month", "three_month", "3month"):
+            elif "3-Month" in result_msg or _is_three_month_mode(mode):
                 success_text = f"✅ 3-Month 订阅成功: {url}" if url else f"✅ {result_msg or '3-Month 订阅成功'}"
                 display_msg = "✅ 3-Month 订阅成功（重启恢复）"
             elif "激活成功" in result_msg or mode == "jio":
@@ -9570,6 +9577,24 @@ async def _resume_pending_gpt_task(task_id: str, payload: dict):
 
 
 
+THREE_MONTH_MODE_ALIASES = ("3-month", "three_month", "3month", "xiaomi_3m", "xiaomi-3m", "xiaomi3m", "xiaomi")
+
+
+def _is_three_month_mode(mode: Optional[str]) -> bool:
+    return (mode or "").strip().lower() in THREE_MONTH_MODE_ALIASES
+
+
+def _normalize_pixel_2fa(raw: Optional[str]) -> str:
+    """Normalize 2FA credential: preserve >=3 groups of 8-digit backup codes as comma-separated, else strip whitespace for Base32 TOTP."""
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    tokens = [t for t in re.split(r"[\s,，;；]+", text) if t]
+    if len(tokens) >= 3 and all(re.fullmatch(r"\d{8}", t) for t in tokens):
+        return ",".join(tokens)
+    return re.sub(r"\s+", "", text)
+
+
 def _get_pixel_failure_message(data: dict) -> str:
     """Prefer Pixel API's result text verbatim, then fall back to the raw error code."""
     result_msg = (data or {}).get("result_msg", "")
@@ -9577,6 +9602,10 @@ def _get_pixel_failure_message(data: dict) -> str:
     msg = (result_msg if isinstance(result_msg, str) and result_msg.strip() else (error if isinstance(error, str) and error.strip() else "UNKNOWN_ERROR")).strip()
     if any(k in msg for k in ("没有可用的 Jio 优惠链接", "Jio 服务提交失败", "No available Jio link", "no_link", "JIO_FAILED")):
         return "凭证库存不足"
+    if "XIAOMI_3M_UNCONFIRMED" in (error or "") or "XIAOMI_3M_UNCONFIRMED" in msg:
+        return result_msg.strip() if isinstance(result_msg, str) and result_msg.strip() else "Xiaomi 三个月提交结果待确认，请稍后查询或联系客服核对，勿重复提交"
+    if "XIAOMI_3M_UNAVAILABLE" in (error or "") or "XIAOMI_3M_UNAVAILABLE" in msg:
+        return result_msg.strip() if isinstance(result_msg, str) and result_msg.strip() else "Xiaomi 三个月服务暂不可用，请稍后重试"
     if any(k in msg for k in ("3-Month 优惠链接库存不足", "3-Month 服务提交失败", "THREE_MONTH_FAILED")):
         return "3-Month 优惠链接库存不足" if "链接" in msg else msg
     return msg
@@ -9586,6 +9615,7 @@ class PixelJobRequest(BaseModel):
     email: Optional[str] = ""
     password: Optional[str] = ""
     totp_secret: Optional[str] = ""
+    twofa: Optional[str] = ""
     cdk: str = ""
     priority: int = 0
     mode: str = "semi-auto"
@@ -9629,10 +9659,14 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
     if is_sheerid and _is_maint_or_hidden(val_sheerid):
         raise HTTPException(status_code=503, detail=_get_err_msg(val_sheerid, "SheerID 核验"))
 
-    is_3m = request.mode in ("3-Month", "three_month", "3month")
+    is_3m = _is_three_month_mode(request.mode)
     val_3m = _pixel_maint.get("gemini_three_month") or _pixel_maint.get("upixel_three_month")
     if is_3m and _is_maint_or_hidden(val_3m):
-        raise HTTPException(status_code=503, detail=_get_err_msg(val_3m, "3-Month 订阅"))
+        raise HTTPException(status_code=503, detail=_get_err_msg(val_3m, "Xiaomi 3-Month 订阅"))
+
+    normalized_totp_secret = _normalize_pixel_2fa(request.totp_secret or request.twofa or "")
+    if is_3m and not normalized_totp_secret:
+        raise HTTPException(status_code=400, detail="Xiaomi 三个月模式必须提供 2FA 密钥")
 
     val_jio = _pixel_maint.get("gemini_jio") or _pixel_maint.get("upixel_jio")
     if request.mode == "jio" and _is_maint_or_hidden(val_jio):
@@ -9801,13 +9835,12 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
             "api_source": request.api_source or (user.get("username") if user else "VerifyKey"),
         }
     else:
-        normalized_totp_secret = re.sub(r"\s+", "", request.totp_secret or "")
         payload = {
             "email": request.email,
             "password": request.password,
             "totp_secret": normalized_totp_secret,
             "priority": request.priority,
-            "mode": "3-Month" if is_3m else request.mode,
+            "mode": "xiaomi_3m" if is_3m else request.mode,
             "api_source": request.api_source or (user.get("username") if user else "VerifyKey"),
         }
 
@@ -9818,12 +9851,35 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
         if resp.status_code == 200:
             data = resp.json()
             job_id = data.get("job_id", "")
+            effective_mode = "xiaomi_3m" if is_3m else request.mode
+            upstream_submit_status = data.get("status", "queued")
+            if upstream_submit_status == "failed":
+                display_msg = _get_pixel_failure_message(data)
+                _upsert_user_verification_result(
+                    job_id or f"fail-{uuid.uuid4().hex[:8]}", user_id, "processing",
+                    "任务提交失败，准备退款",
+                    via=sse_source, email=request.email
+                )
+                _finalize_user_failure(
+                    job_id or f"fail-{uuid.uuid4().hex[:8]}", user_id,
+                    f"失败: {display_msg}", via=sse_source, refund_cost=cost, email=request.email
+                )
+                return {
+                    "job_id": job_id,
+                    "status": "failed",
+                    "mode": effective_mode,
+                    "error": data.get("error", ""),
+                    "result_msg": display_msg,
+                    "queue_position": -1,
+                    "estimated_wait_seconds": 0,
+                }
+
             # Store job context for GET endpoint to use during finalization
             _pixel_job_context[job_id] = {
                 "email": request.email,
                 "user_id": user_id,
                 "cost": cost,
-                "mode": request.mode,
+                "mode": effective_mode,
                 "url": target_url if is_sheerid else "",
                 "verification_id": extracted_vid if is_sheerid else ""
             }
@@ -9862,6 +9918,8 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
                 "queue_position": data.get("queue_position", -1),
                 "estimated_wait_seconds": data.get("estimated_wait_seconds", 0),
             }
+            if is_3m:
+                resp_result["mode"] = "xiaomi_3m"
             if is_sheerid:
                 resp_result["mode"] = "sheerid"
                 resp_result["verification_id"] = extracted_vid or data.get("verification_id", "")
@@ -9943,6 +10001,20 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
                             resp_409["mode"] = "sheerid"
                             resp_409["verification_id"] = extracted_vid
                         return resp_409
+
+                    elif code409 in ("xiaomi_3m_result_unconfirmed", "sheerid_result_unconfirmed", "task_conflict"):
+                        # Unconfirmed or conflicted upstream task — refund this duplicate pre-deduction and forward exact code/message
+                        _refund_user_credits(user_id, cost, request.email, via="pixel_submit")
+                        default_unconfirmed_msg = (
+                            "已有 Xiaomi 三个月任务的结果尚未确认，请勿重复提交"
+                            if code409 == "xiaomi_3m_result_unconfirmed"
+                            else ("已有 SheerID 任务的结果尚未确认，请保留 job_id 联系客服核对" if code409 == "sheerid_result_unconfirmed" else "无法提交该任务，请联系客服")
+                        )
+                        raise HTTPException(status_code=409, detail={
+                            "code": code409,
+                            "message": err409.get("message") or default_unconfirmed_msg,
+                            "job_id": err409.get("job_id", ""),
+                        })
 
                     else:
                         # already_queued — the original task is still in the queue.
@@ -10071,9 +10143,9 @@ async def pixel_get_job(job_id: str):
                         if "sheerid" in (row_via or ""):
                             recover_cost = float(pixel_cfg.get("sheeridCost", 3.0))
                             recover_mode = "sheerid"
-                        elif "three_month" in (row_via or "") or "3month" in (row_via or ""):
+                        elif "three_month" in (row_via or "") or "3month" in (row_via or "") or "xiaomi" in (row_via or ""):
                             recover_cost = float(pixel_cfg.get("threeMonthCost", 2.0))
-                            recover_mode = "3-Month"
+                            recover_mode = "xiaomi_3m"
                         elif "jio" in (row_via or ""):
                             recover_cost = float(pixel_cfg.get("jioCost", 2.0))
                             recover_mode = "jio"
@@ -10091,10 +10163,10 @@ async def pixel_get_job(job_id: str):
         cost = ctx.get("cost", 2.0)
         user_id = ctx.get("user_id")
         email = ctx.get("email", "")
-        mode_val = ctx.get("mode", "")
-        if mode_val == "sheerid" or "sheerid" in sse_source:
+        mode_val = ctx.get("mode", "") or data.get("mode", "")
+        if mode_val == "sheerid":
             sse_source = "pixel_sheerid"
-        elif mode_val in ("3-Month", "three_month", "3month"):
+        elif _is_three_month_mode(mode_val):
             sse_source = "pixel_three_month"
         elif mode_val == "jio":
             sse_source = "pixel_jio"
@@ -10109,22 +10181,26 @@ async def pixel_get_job(job_id: str):
             url = data.get("url", "")
             result_msg = data.get("result_msg", "")
             is_sheerid = (mode_val == "sheerid") or ("sheerid" in sse_source) or (data.get("mode") == "sheerid")
-            is_three_month = (mode_val in ("3-Month", "three_month", "3month")) or ("three_month" in sse_source) or ("3-Month" in result_msg)
+            is_three_month = _is_three_month_mode(mode_val) or _is_three_month_mode(data.get("mode")) or ("three_month" in sse_source) or ("3-Month" in result_msg)
             is_jio = (mode_val == "jio") or ("jio" in sse_source) or ("激活成功" in result_msg)
             if is_sheerid:
                 ret_url = url or ctx.get("url", "")
                 success_text = f"✅ SheerID 验证成功: {ret_url}" if ret_url else f"✅ {result_msg or 'SheerID 验证成功'}"
-                display_success_msg = "✅ SheerID 验证成功"
             elif is_three_month:
                 success_text = f"✅ 3-Month 订阅成功: {url}" if url else f"✅ {result_msg or '3-Month 订阅成功'}"
-                display_success_msg = "✅ 3-Month 订阅成功（补偿确认）" if result.get("reconciled") else "✅ 3-Month 订阅成功"
             elif is_jio:
                 success_text = f"✅ 激活成功: {url}" if url else f"✅ {result_msg or '激活成功'}"
-                display_success_msg = "✅ 激活成功（补偿确认）" if result.get("reconciled") else "✅ 激活成功"
             else:
                 success_text = f"✅ 订阅成功: {url}" if url else "✅ 订阅成功"
-                display_success_msg = "✅ 获取成功（补偿确认）" if result.get("reconciled") else "✅ 获取成功"
             result = _finalize_user_success(job_id, user_id, cost, success_text, via=sse_source, email=email)
+            if is_sheerid:
+                display_success_msg = "✅ SheerID 验证成功"
+            elif is_three_month:
+                display_success_msg = "✅ 3-Month 订阅成功（补偿确认）" if result.get("reconciled") else "✅ 3-Month 订阅成功"
+            elif is_jio:
+                display_success_msg = "✅ 激活成功（补偿确认）" if result.get("reconciled") else "✅ 激活成功"
+            else:
+                display_success_msg = "✅ 获取成功（补偿确认）" if result.get("reconciled") else "✅ 获取成功"
             _complete_async_task("pixel", job_id)
             # Stop any lingering background poll
             task = _pixel_polling_tasks.pop(job_id, None)
@@ -10242,7 +10318,7 @@ async def pixel_get_job(job_id: str):
                     recovered_cost = db_row["cost"] if "cost" in db_row.keys() else 0
                     if not recovered_cost or recovered_cost <= 0:
                         row_via = db_row["via"] if "via" in db_row.keys() else ""
-                        if "three_month" in (row_via or "") or "3month" in (row_via or ""):
+                        if "three_month" in (row_via or "") or "3month" in (row_via or "") or "xiaomi" in (row_via or ""):
                             recovered_cost = float(pixel_cfg.get("threeMonthCost", 2.0))
                         elif "jio" in (row_via or ""):
                             recovered_cost = float(pixel_cfg.get("jioCost", 2.0))
@@ -10255,7 +10331,7 @@ async def pixel_get_job(job_id: str):
                     url = data.get("url", "")
                     result_msg = data.get("result_msg", "")
                     row_via_lower = (db_row.get("via", "") if db_row else "").lower()
-                    is_three_month = ("three_month" in row_via_lower) or ("3month" in row_via_lower) or ("3-Month" in result_msg)
+                    is_three_month = ("three_month" in row_via_lower) or ("3month" in row_via_lower) or ("xiaomi" in row_via_lower) or _is_three_month_mode(data.get("mode")) or ("3-Month" in result_msg)
                     is_jio = ("jio" in row_via_lower) or ("激活成功" in result_msg)
                     if is_three_month:
                         succ_db_msg = f"✅ 3-Month 订阅成功: {url}" if url else f"✅ {result_msg or '3-Month 订阅成功'}"
@@ -10317,8 +10393,12 @@ async def pixel_confirm_job(job_id: str, authorization: Optional[str] = Header(N
     status = data.get("status", "")
     ctx = _pixel_job_context.get(job_id) or {}
     cost = ctx.get("cost", 2.0)
-    mode_val = ctx.get("mode", "")
-    if mode_val == "jio":
+    mode_val = ctx.get("mode", "") or data.get("mode", "")
+    if mode_val == "sheerid":
+        sse_source = "pixel_sheerid"
+    elif _is_three_month_mode(mode_val):
+        sse_source = "pixel_three_month"
+    elif mode_val == "jio":
         sse_source = "pixel_jio"
     elif mode_val == "auto":
         sse_source = "pixel_auto"
@@ -10328,13 +10408,25 @@ async def pixel_confirm_job(job_id: str, authorization: Optional[str] = Header(N
     if status == "success":
         url = data.get("url", "")
         result_msg = data.get("result_msg", "")
+        is_sheerid = (mode_val == "sheerid") or ("sheerid" in sse_source)
+        is_three_month = _is_three_month_mode(mode_val) or ("three_month" in sse_source) or ("3-Month" in result_msg)
         is_jio = (mode_val == "jio") or ("jio" in sse_source) or ("激活成功" in result_msg)
-        if is_jio:
+        if is_sheerid:
+            success_text = f"✅ SheerID 验证成功: {url}" if url else f"✅ {result_msg or 'SheerID 验证成功'}"
+            display_confirm_msg = "✅ SheerID 验证成功（补偿确认）"
+            display_normal_msg = "✅ SheerID 验证成功"
+        elif is_three_month:
+            success_text = f"✅ 3-Month 订阅成功: {url}" if url else f"✅ {result_msg or '3-Month 订阅成功'}"
+            display_confirm_msg = "✅ 3-Month 订阅成功（补偿确认）"
+            display_normal_msg = "✅ 3-Month 订阅成功"
+        elif is_jio:
             success_text = f"✅ 激活成功: {url}" if url else f"✅ {result_msg or '激活成功'}"
             display_confirm_msg = "✅ 激活成功（补偿确认）"
+            display_normal_msg = "✅ 激活成功"
         else:
             success_text = f"✅ 订阅成功: {url}" if url else "✅ 订阅成功"
             display_confirm_msg = "✅ 获取成功（补偿确认）"
+            display_normal_msg = "✅ 获取成功"
         result = _finalize_user_success(job_id, user.get("id"), cost, success_text, via=sse_source, email=ctx.get("email", ""))
         _complete_async_task("pixel", job_id)
         broadcast_verify_event({
@@ -10343,7 +10435,7 @@ async def pixel_confirm_job(job_id: str, authorization: Optional[str] = Header(N
             "step": "result",
             "status": "approved",
             "success": True,
-            "message": display_confirm_msg if result.get("reconciled") else ("✅ 激活成功" if is_jio else "✅ 获取成功"),
+            "message": display_confirm_msg if result.get("reconciled") else display_normal_msg,
             "url": url,
             "forceTerminalUpdate": bool(result.get("reconciled")),
             "reconciledLateSuccess": bool(result.get("reconciled")),
@@ -10352,7 +10444,7 @@ async def pixel_confirm_job(job_id: str, authorization: Optional[str] = Header(N
         return {"success": True, "status": "success", "confirmed": True, "finalized": result}
     if status == "failed":
         failure_message = _get_pixel_failure_message(data)
-        _finalize_user_failure(job_id, user.get("id"), f"失败: {failure_message}", via="pixel", refund_cost=cost, email=ctx.get("email", ""))
+        _finalize_user_failure(job_id, user.get("id"), f"失败: {failure_message}", via=sse_source, refund_cost=cost, email=ctx.get("email", ""))
         _complete_async_task("pixel", job_id)
         return {"success": True, "status": "failed", "confirmed": True}
     return {"success": True, "status": status or "pending", "confirmed": False}
@@ -10375,7 +10467,7 @@ async def pixel_cancel_job(job_id: str, authorization: Optional[str] = Header(No
     mode_val = ctx.get("mode", "")
     if mode_val == "sheerid":
         sse_source = "pixel_sheerid"
-    elif mode_val in ("3-Month", "three_month", "3month"):
+    elif _is_three_month_mode(mode_val):
         sse_source = "pixel_three_month"
     elif mode_val == "jio":
         sse_source = "pixel_jio"
@@ -10612,34 +10704,35 @@ async def pixel_test_connection(request: Request, authorization: Optional[str] =
         result["error"] = str(e)
         return result
 
-    # 2. Key validation test (if provided or configured)
+    # 2. Validate the key against the same endpoint as the admin quota card.
     if api_key:
         try:
             async with httpx.AsyncClient(timeout=8, follow_redirects=True) as client:
-                s_resp = await client.get(
-                    f"{base_url}/api/stats",
+                quota_resp = await client.get(
+                    f"{base_url}/api/key/quota",
                     headers={"X-API-Key": api_key},
                 )
-                if s_resp.status_code == 200:
+                if quota_resp.status_code == 200:
+                    try:
+                        quota_payload = quota_resp.json()
+                    except ValueError:
+                        quota_payload = None
+                    quota_data = (quota_payload.get("data") or quota_payload) if isinstance(quota_payload, dict) else None
+                    if not isinstance(quota_data, dict) or not isinstance(quota_data.get("quotas"), dict):
+                        result["message"] = "节点在线，但上游配额接口返回了无法识别的响应，无法确认 API Key 是否有效。"
+                        result["error"] = "配额响应缺少有效的 quotas 数据"
+                        return result
                     result["authValid"] = True
                     result["success"] = True
-                    try:
-                        result["stats"] = s_resp.json()
-                    except Exception:
-                        pass
                     result["message"] = f"连接成功！节点在线，响应耗时 {result['latencyMs']}ms，API Key 鉴权通过。"
-                elif s_resp.status_code in (401, 403):
+                elif quota_resp.status_code in (401, 403):
                     result["authValid"] = False
-                    result["success"] = False
-                    result["message"] = f"节点连通成功 ({result['latencyMs']}ms)，但 API Key 无效或未授权 (HTTP {s_resp.status_code})"
-                    result["error"] = s_resp.text[:200]
+                    result["message"] = f"节点连通成功 ({result['latencyMs']}ms)，但 API Key 未通过配额接口鉴权 (HTTP {quota_resp.status_code})"
+                    result["error"] = quota_resp.text[:200]
                 else:
-                    result["authValid"] = False
-                    result["success"] = False
-                    result["message"] = f"节点连通，但 API Key 验证返回 HTTP {s_resp.status_code}"
-                    result["error"] = s_resp.text[:200]
+                    result["message"] = f"节点在线，但上游配额接口返回 HTTP {quota_resp.status_code}，无法确认 API Key 是否有效。"
+                    result["error"] = quota_resp.text[:200]
         except Exception as e:
-            result["authValid"] = False
             result["message"] = f"节点在线，但验证 API Key 时发生网络错误: {str(e)}"
             result["error"] = str(e)
     else:

@@ -155,6 +155,20 @@ export default function Verify() {
                                 (verifyTier === 'threeMonth' && isThreeMonthHidden) ||
                                 (verifyTier === 'sheerid' && isSheerIdHidden);
 
+    // Tutorial visibility: only show tutorials for non-delisted (normal or maintenance) services
+    const hasVisibleSheerId = !isSheerIdHidden;
+    const hasVisibleThreeMonth = !isThreeMonthHidden;
+    const hasVisiblePixelGroup = !isStdHidden || !isProHidden || !isJioHidden;
+    const availableTutorialModes = [
+        ...(hasVisibleSheerId ? ['sheerid'] : []),
+        ...(hasVisibleThreeMonth ? ['threeMonth'] : []),
+        ...(hasVisiblePixelGroup ? ['pixel'] : []),
+    ];
+    const effectiveTutorialMode = availableTutorialModes.includes(geminiTutorialMode)
+        ? geminiTutorialMode
+        : (availableTutorialModes[0] || null);
+    const canSwitchTutorialMode = availableTutorialModes.length > 1;
+
     // Polling refs
     const pollingRefs = useRef({});
     const standardRouteRef = useRef(null);
@@ -327,6 +341,17 @@ export default function Verify() {
         }
     }, [showGptRechargeTab, serviceTab]);
 
+    // Sync tutorial mode with currently selected tier when user switches tier
+    useEffect(() => {
+        if (verifyTier === 'threeMonth' && hasVisibleThreeMonth) {
+            setGeminiTutorialMode('threeMonth');
+        } else if (verifyTier === 'sheerid' && hasVisibleSheerId) {
+            setGeminiTutorialMode('sheerid');
+        } else if (['standard', 'pro', 'jio'].includes(verifyTier) && hasVisiblePixelGroup) {
+            setGeminiTutorialMode('pixel');
+        }
+    }, [verifyTier, hasVisibleThreeMonth, hasVisibleSheerId, hasVisiblePixelGroup]);
+
     // Fetch service maintenance status
     useEffect(() => {
         const fetchServiceStatus = async () => {
@@ -492,7 +517,8 @@ export default function Verify() {
                 password = parts[1];
             }
 
-            // Remaining parts: classify as backup email, 2FA, or ignore (dates, countries)
+            // Remaining parts: classify as backup email, 2FA (Base32 or >=3 8-digit backup codes), or ignore (dates, countries)
+            const backupCodes = [];
             if (parts.length > 2) {
                 const candidates = parts.slice(2);
                 for (const part of candidates) {
@@ -500,6 +526,12 @@ export default function Verify() {
 
                     // Skip pure year numbers (e.g. "2024")
                     if (/^\d{4}$/.test(part)) continue;
+
+                    // Collect 8-digit backup codes (single or space-separated within one field)
+                    if (/^\d{8}(?:\s+\d{8})*$/.test(part)) {
+                        backupCodes.push(...part.split(/\s+/));
+                        continue;
+                    }
 
                     // Skip date-like patterns (e.g. "May 21", "4 Apr", "26 May")
                     if (/^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}$/i.test(part)) continue;
@@ -526,6 +558,9 @@ export default function Verify() {
                         continue;
                     }
                 }
+            }
+            if (!totp_secret && backupCodes.length >= 3) {
+                totp_secret = backupCodes.join(',');
             }
 
             if (email && password) {
@@ -568,8 +603,18 @@ export default function Verify() {
         return 'pixel';
     };
 
+    const normalize2faSecret = (raw) => {
+        const text = (raw || '').trim();
+        if (!text) return '';
+        const tokens = text.split(/[\s,，;；]+/).filter(Boolean);
+        if (tokens.length >= 3 && tokens.every(tok => /^\d{8}$/.test(tok))) {
+            return tokens.join(',');
+        }
+        return text.replace(/\s+/g, '');
+    };
+
     const buildJobPlan = (account) => {
-        const normalizedTotp = (account.totp_secret || '').replace(/\s+/g, '');
+        const normalizedTotp = normalize2faSecret(account.totp_secret);
 
         if (verifyTier === 'sheerid') {
             const raw = account.url || account.email || '';
@@ -587,7 +632,7 @@ export default function Verify() {
         if (verifyTier === 'threeMonth') {
             return {
                 apiUrl: `${API_BASE}/api/pixel/jobs`,
-                payload: { email: account.email, password: account.password, totp_secret: normalizedTotp, mode: '3-Month' },
+                payload: { email: account.email, password: account.password, totp_secret: normalizedTotp, mode: 'xiaomi_3m' },
                 source: 'pixel_three_month',
                 totalStages: 6,
             };
@@ -722,6 +767,24 @@ export default function Verify() {
             const jobId = data.job_id || String(data.task_id || '');
             const jobSource = data.source || jobSourceDefault;
 
+            if (data.status === 'failed') {
+                const errDesc = data.result_msg || data.error || t('verifyFailed');
+                setResults(prev => prev.map(r =>
+                    r.id === resultId ? {
+                        ...r,
+                        jobId,
+                        verificationId: jobId,
+                        tier: verifyTier,
+                        source: jobSource,
+                        status: 'failed',
+                        message: `❌ ${errDesc}`,
+                        errorCode: data.error || '',
+                    } : r
+                ));
+                await refreshUser();
+                return;
+            }
+
             // Update with job ID and start polling
             setResults(prev => {
                 const sseItemIndex = prev.findIndex(r => (r.verificationId === jobId || r.jobId === jobId) && r.id !== resultId);
@@ -753,7 +816,7 @@ export default function Verify() {
                         : `${API_BASE}/api/kpixel/jobs/${jobId}/status`;
                 pollKPixelJob(jobId, resultId, statusUrl);
             } else {
-                pollJob(jobId, resultId);
+                pollJob(jobId, resultId, jobSource === 'pixel_three_month' ? 5000 : 3000);
             }
 
         } catch (e) {
@@ -877,7 +940,7 @@ export default function Verify() {
         }
     };
 
-    const pollJob = (jobId, resultId) => {
+    const pollJob = (jobId, resultId, intervalMs = 3000) => {
         if (pollingRefs.current[resultId]) return;
         const intervalId = setInterval(async () => {
             try {
@@ -964,7 +1027,7 @@ export default function Verify() {
             } catch (e) {
                 console.warn('Poll error:', e);
             }
-        }, 3000);
+        }, intervalMs);
 
         pollingRefs.current[resultId] = intervalId;
     };
@@ -1517,11 +1580,11 @@ export default function Verify() {
                     <div className="welcome-content">
                         <h1 className="welcome-title">
                             <span className="gradient-text">
-                                {geminiTutorialMode === 'sheerid' && serviceTab === 'pixel' ? t('welcomeTitleSheerId') : t('welcomeTitle')}
+                                {effectiveTutorialMode === 'sheerid' && serviceTab === 'pixel' ? t('welcomeTitleSheerId') : t('welcomeTitle')}
                             </span>
                         </h1>
                         <p className="welcome-desc">
-                            {geminiTutorialMode === 'sheerid' && serviceTab === 'pixel' ? t('welcomeDescSheerId') : t('welcomeDesc')}
+                            {effectiveTutorialMode === 'sheerid' && serviceTab === 'pixel' ? t('welcomeDescSheerId') : t('welcomeDesc')}
                         </p>
                     </div>
                     <div className="quick-actions">
@@ -1659,25 +1722,49 @@ export default function Verify() {
                             </div>
                         </div>
 
-                        {/* Service Guide — conditional on tab */}
+                        {/* Service Guide — conditional on tab and non-delisted services */}
                         {serviceTab === 'pixel' ? (
+                            effectiveTutorialMode && (
                             <div className="guide-card guide-card-gemini">
                                 <div className="guide-card-header">
                                     <div className="guide-card-title-group">
-                                        <span className="guide-card-icon">{geminiTutorialMode === 'sheerid' ? '🎓' : '📡'}</span>
-                                        <h3>{geminiTutorialMode === 'sheerid' ? t('geminiStudentServiceTitle') : t('geminiServiceTitle')}</h3>
+                                        <span className="guide-card-icon">
+                                            {effectiveTutorialMode === 'sheerid' ? '🎓' : effectiveTutorialMode === 'threeMonth' ? '🗓️' : '📡'}
+                                        </span>
+                                        <h3>
+                                            {effectiveTutorialMode === 'sheerid'
+                                                ? t('geminiStudentServiceTitle')
+                                                : effectiveTutorialMode === 'threeMonth'
+                                                    ? t('threeMonthGuideTitle')
+                                                    : t('geminiServiceTitle')}
+                                        </h3>
                                     </div>
-                                    <button
-                                        className="guide-mode-switch-btn"
-                                        type="button"
-                                        onClick={() => setGeminiTutorialMode(prev => prev === 'sheerid' ? 'pixel' : 'sheerid')}
-                                        title="点击切换教程模式"
-                                    >
-                                        {geminiTutorialMode === 'sheerid' ? t('switchToPixelGuide') : t('switchToSheerIdGuide')}
-                                    </button>
+                                    {canSwitchTutorialMode && (
+                                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                            {availableTutorialModes.map(modeKey => (
+                                                <button
+                                                    key={modeKey}
+                                                    className="guide-mode-switch-btn"
+                                                    type="button"
+                                                    onClick={() => setGeminiTutorialMode(modeKey)}
+                                                    style={effectiveTutorialMode === modeKey ? {
+                                                        background: 'rgba(99, 102, 241, 0.16)',
+                                                        borderColor: 'rgba(99, 102, 241, 0.45)',
+                                                        fontWeight: 700,
+                                                    } : { opacity: 0.75 }}
+                                                >
+                                                    {modeKey === 'sheerid'
+                                                        ? t('sheerIdGuideTab')
+                                                        : modeKey === 'threeMonth'
+                                                            ? t('threeMonthGuideTab')
+                                                            : t('pixelGuideTab')}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
                                 <div className="guide-card-body">
-                                    {geminiTutorialMode === 'sheerid' ? (
+                                    {effectiveTutorialMode === 'sheerid' ? (
                                         /* Gemini Student SheerID 认证教程 (精简版) */
                                         <div className="sheerid-guide-container">
                                             <p className="guide-desc" dangerouslySetInnerHTML={{ __html: t('geminiStudentServiceDesc') }} />
@@ -1733,6 +1820,82 @@ export default function Verify() {
                                                     <strong>{t('guideSheerIdTipTitle')}</strong>
                                                     {t('guideSheerIdTipDesc')}
                                                 </span>
+                                            </div>
+                                        </div>
+                                    ) : effectiveTutorialMode === 'threeMonth' ? (
+                                        /* 3-Month 三个月订阅教程 */
+                                        <div className="sheerid-guide-container">
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px', fontSize: '13px' }}>
+                                                <strong>🔐 {t('threeMonth2faToolLabel')}</strong>
+                                                <a
+                                                    href="https://2fa.fun"
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="sheerid-portal-btn"
+                                                >
+                                                    https://2fa.fun ↗
+                                                </a>
+                                            </div>
+
+                                            <div style={{
+                                                background: 'rgba(245, 158, 11, 0.08)',
+                                                border: '1px solid rgba(245, 158, 11, 0.28)',
+                                                borderRadius: '10px',
+                                                padding: '10px 14px',
+                                                marginBottom: '12px',
+                                                fontSize: '13px',
+                                            }}>
+                                                <div style={{ fontWeight: 700, color: '#b45309', marginBottom: '6px' }}>
+                                                    ⚠️ {t('threeMonthCheckTitle')}
+                                                </div>
+                                                <ul style={{ margin: 0, paddingLeft: '18px', lineHeight: 1.75, color: 'var(--text-primary)' }}>
+                                                    <li>{t('threeMonthCheck1')}</li>
+                                                    <li>{t('threeMonthCheck2')}</li>
+                                                    <li>{t('threeMonthCheck3')}</li>
+                                                </ul>
+                                            </div>
+
+                                            <div style={{
+                                                background: 'rgba(14, 165, 233, 0.08)',
+                                                border: '1px solid rgba(14, 165, 233, 0.25)',
+                                                borderRadius: '8px',
+                                                padding: '8px 12px',
+                                                marginBottom: '12px',
+                                                fontSize: '12.5px',
+                                                color: '#0369a1',
+                                            }}>
+                                                💡 {t('threeMonthTestNote')}
+                                            </div>
+
+                                            <div style={{ fontWeight: 700, fontSize: '13px', marginBottom: '8px', color: 'var(--text-primary)' }}>
+                                                {t('threeMonthStepsTitle')}
+                                            </div>
+                                            <ul className="guide-checklist sheerid-checklist">
+                                                <li>
+                                                    <span className="check-icon step-badge">1</span>
+                                                    <span>{t('threeMonthStep1')}</span>
+                                                </li>
+                                                <li>
+                                                    <span className="check-icon step-badge">2</span>
+                                                    <span>{t('threeMonthStep2')}</span>
+                                                </li>
+                                                <li>
+                                                    <span className="check-icon step-badge">3</span>
+                                                    <span>{t('threeMonthStep3')}</span>
+                                                </li>
+                                            </ul>
+
+                                            <div style={{
+                                                background: 'rgba(239, 68, 68, 0.08)',
+                                                border: '1px solid rgba(239, 68, 68, 0.3)',
+                                                borderRadius: '10px',
+                                                padding: '10px 14px',
+                                                marginTop: '10px',
+                                                fontSize: '13px',
+                                                color: '#dc2626',
+                                                fontWeight: 600,
+                                            }}>
+                                                🚨 <strong>{t('threeMonthWarnTitle')}</strong>{t('threeMonthWarnDesc')}
                                             </div>
                                         </div>
                                     ) : (
@@ -1864,7 +2027,9 @@ export default function Verify() {
                                     )}
                                 </div>
                             </div>
+                            )
                         ) : (
+                            !isGptHidden && (
                             <div className="guide-card guide-card-chatgpt">
                                 <div className="guide-card-header">
                                     <span className="guide-card-icon">🤖</span>
@@ -1888,6 +2053,7 @@ export default function Verify() {
                                     </ul>
                                 </div>
                             </div>
+                            )
                         )}
                     </div>
                 )}

@@ -2389,13 +2389,19 @@ function PixelApiTab() {
                                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '8px' }}>
                                     {Object.entries(quotas.quotas).map(([k, q]) => {
                                         const labelMap = {
+                                            semi_auto: '半自动',
                                             auto: '普通/高级',
                                             jio: '极速订阅',
+                                            three_month: '3-Month',
                                             '3-Month': '3-Month',
+                                            xiaomi_3m: 'Xiaomi 三个月',
                                             sheerid: 'SheerID 认证',
                                         };
-                                        const title = labelMap[k] || k;
-                                        const isLow = q.remaining <= 5;
+                                        const title = labelMap[k] || q.mode_name || q.name || k;
+                                        const isUnlimited = q.unlimited === true || q.remaining === 'unlimited';
+                                        const isLow = !isUnlimited && Number(q.remaining ?? 0) <= 5;
+                                        const remainingDisplay = isUnlimited ? '∞' : (q.remaining ?? 0);
+                                        const totalDisplay = isUnlimited ? '不限' : (q.limit ?? q.total ?? 0);
                                         return (
                                             <div key={k} style={{
                                                 padding: '8px 10px', borderRadius: '6px',
@@ -2405,9 +2411,9 @@ function PixelApiTab() {
                                                 <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{title}</span>
                                                 <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px' }}>
                                                     <strong style={{ fontSize: '15px', color: isLow ? '#dc2626' : 'var(--text-primary)' }}>
-                                                        {q.remaining ?? 0}
+                                                        {remainingDisplay}
                                                     </strong>
-                                                    <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>/ {q.total ?? 0}</span>
+                                                    <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>/ {totalDisplay}</span>
                                                 </div>
                                                 <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>已用: {q.used ?? 0}</span>
                                             </div>
@@ -3439,6 +3445,7 @@ export default function Admin() {
 
     // Service maintenance toggles (used in settings tab)
     const [serviceMaint, setServiceMaint] = useState({ gemini_normal: false, gemini_advanced: false, gemini_jio: false, gemini_three_month: false, gemini_sheerid: false, gpt_plus: false, gpt_team: false });
+    const [serviceMaintLoaded, setServiceMaintLoaded] = useState(false);
 
     // User management state
     const [users, setUsers] = useState([]);
@@ -3504,7 +3511,6 @@ export default function Admin() {
     const [backupDownloading, setBackupDownloading] = useState(false);
 
     // Verification mode: 'api' (default) or 'browser' (Puppeteer) — only for non-telegram providers
-    const [browserMode, setBrowserMode] = useState(false);
 
     // University source: 'sheerid_api' (dynamic) or 'custom_list' (local list)
     const [universitySource, setUniversitySource] = useState('sheerid_api');
@@ -3837,69 +3843,54 @@ export default function Admin() {
     // Fetch maintenance status and tips when settings tab is activated
     useEffect(() => {
         if (activeTab === 'settings') {
-            (async () => {
-                try {
-                    const res = await fetch(`${API_BASE}/api/maintenance`);
-                    if (res.ok) {
-                        const data = await res.json();
+            const token = user?.token || localStorage.getItem('verifykey-token');
+            Promise.all([
+                fetch(`${API_BASE}/api/maintenance`)
+                    .then(res => res.ok ? res.json() : null)
+                    .then(data => {
+                        if (!data) return;
                         setMaintenanceEnabled(data.enabled);
                         setMaintenanceMessage(data.message || '系统维护中，请稍后再试');
                         setMaintenanceEstEnd(data.estimatedEnd || '');
-                    }
-                } catch (e) {
-                    console.warn('Failed to fetch maintenance status:', e);
-                }
-                // Fetch service maintenance toggles
-                try {
-                    const smRes = await fetch(`${API_BASE}/api/service-status`);
-                    if (smRes.ok) {
-                        const smData = await smRes.json();
-                        if (smData.manual) setServiceMaint(smData.manual);
-                    }
-                } catch (e) {
-                    console.warn('Failed to fetch service maintenance:', e);
-                }
-                // Fetch announcement
-                try {
-                    const res = await fetch(`${API_BASE}/api/announcement`);
-                    if (res.ok) {
-                        const data = await res.json();
+                    })
+                    .catch(e => console.warn('Failed to fetch maintenance status:', e)),
+                fetch(`${API_BASE}/api/service-status?manual_only=1`)
+                    .then(res => res.ok ? res.json() : null)
+                    .then(smData => {
+                        if (smData?.manual) setServiceMaint(smData.manual);
+                    })
+                    .catch(e => console.warn('Failed to fetch service maintenance:', e))
+                    .finally(() => setServiceMaintLoaded(true)),
+                fetch(`${API_BASE}/api/announcement`)
+                    .then(res => res.ok ? res.json() : null)
+                    .then(data => {
+                        if (!data) return;
                         setAnnEnabled(data.enabled);
                         setAnnContent(data.content || '');
                         setAnnType(data.type || 'info');
-                    }
-                } catch (e) {
-                    console.warn('Failed to fetch announcement:', e);
-                }
-                // Fetch tips inline config
-                try {
-                    const res = await fetch(`${API_BASE}/api/config`);
-                    if (res.ok) {
-                        const data = await res.json();
+                    })
+                    .catch(e => console.warn('Failed to fetch announcement:', e)),
+                fetch(`${API_BASE}/api/config`)
+                    .then(res => res.ok ? res.json() : null)
+                    .then(data => {
+                        if (!data) return;
                         if (data.tipsInline?.content) {
                             setTipsContent(data.tipsInline.content);
                         }
                         if (data.geminiTutorialMode) {
                             setGeminiTutorialMode(data.geminiTutorialMode);
                         }
-                    }
-                } catch (e) {
-                    console.warn('Failed to fetch tips config:', e);
-                }
-                // Fetch backup list
-                try {
-                    const token = user?.token || localStorage.getItem('verifykey-token');
-                    const res = await fetch(`${API_BASE}/api/backup/list`, {
-                        headers: { 'Authorization': `Bearer ${token}` }
-                    });
-                    if (res.ok) {
-                        const data = await res.json();
-                        setBackupList(data.backups || []);
-                    }
-                } catch (e) {
-                    console.warn('Failed to fetch backup list:', e);
-                }
-            })();
+                    })
+                    .catch(e => console.warn('Failed to fetch tips config:', e)),
+                fetch(`${API_BASE}/api/backup/list`, {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                })
+                    .then(res => res.ok ? res.json() : null)
+                    .then(data => {
+                        if (data) setBackupList(data.backups || []);
+                    })
+                    .catch(e => console.warn('Failed to fetch backup list:', e)),
+            ]);
         }
     }, [activeTab]);
 
@@ -4577,10 +4568,6 @@ export default function Admin() {
                 if (data.aiGenerator?.universitySource) {
                     setUniversitySource(data.aiGenerator.universitySource);
                 }
-                // Load browser mode setting
-                if (data.verification?.browserMode !== undefined) {
-                    setBrowserMode(data.verification.browserMode);
-                }
                 // Load LionPATH settings
                 if (data.aiGenerator?.lionpath) {
                     setLionpathSettings(prev => ({
@@ -4728,7 +4715,6 @@ export default function Admin() {
                     password: proxySettings.password || undefined
                 },
                 verification: {
-                    browserMode: browserMode,
                     telegram: {
                         enabled: config?.verification?.telegram?.enabled || false,
                         apiId: config?.verification?.telegram?.apiId,
@@ -6354,49 +6340,6 @@ export default function Admin() {
                     activeTab === 'settings' && (
                         <div className="tab-content">
 
-                            {/* Browser Mode - only shown when provider is not telegram */}
-                            <div className="settings-section card">
-                                    <h3>⚡ 验证模式</h3>
-                                    <p className="settings-desc">
-                                        选择验证请求的发送方式。API 模式速度快，浏览器模式使用 Chromium 模拟真实浏览器，更不容易被检测。
-                                    </p>
-                                    <div className="settings-form">
-                                        <div className="mode-selector" style={{ display: 'flex', gap: '12px', marginBottom: '16px' }}>
-                                            <div
-                                                onClick={() => setBrowserMode(false)}
-                                                style={{
-                                                    flex: 1, padding: '16px', borderRadius: '12px', cursor: 'pointer',
-                                                    border: !browserMode ? '2px solid #7c5cfc' : '2px solid #e2e8f0',
-                                                    background: !browserMode ? 'linear-gradient(135deg, #f0ecff 0%, #e8e0ff 100%)' : '#f8fafc',
-                                                    transition: 'all 0.2s ease'
-                                                }}
-                                            >
-                                                <div style={{ fontSize: '24px', marginBottom: '8px' }}>⚡</div>
-                                                <div style={{ fontWeight: 600, marginBottom: '4px' }}>API 模式</div>
-                                                <div style={{ fontSize: '12px', color: '#64748b' }}>标准 HTTP 请求，速度快</div>
-                                            </div>
-                                            <div
-                                                onClick={() => setBrowserMode(true)}
-                                                style={{
-                                                    flex: 1, padding: '16px', borderRadius: '12px', cursor: 'pointer',
-                                                    border: browserMode ? '2px solid #7c5cfc' : '2px solid #e2e8f0',
-                                                    background: browserMode ? 'linear-gradient(135deg, #f0ecff 0%, #e8e0ff 100%)' : '#f8fafc',
-                                                    transition: 'all 0.2s ease'
-                                                }}
-                                            >
-                                                <div style={{ fontSize: '24px', marginBottom: '8px' }}>🌐</div>
-                                                <div style={{ fontWeight: 600, marginBottom: '4px' }}>浏览器模式</div>
-                                                <div style={{ fontSize: '12px', color: '#64748b' }}>Chromium 模拟真实浏览器</div>
-                                            </div>
-                                        </div>
-                                        <button className="btn btn-primary" onClick={handleSaveAiConfig} disabled={saving}>
-                                            {saving ? '保存中...' : '保存'}
-                                        </button>
-                                    </div>
-                                </div>
-
-                            
-
                             {/* Service Maintenance Toggles */}
                             <div className="settings-section card">
                                 <h3>🔧 服务维护与下架开关</h3>
@@ -6407,7 +6350,7 @@ export default function Admin() {
                                     { key: 'gemini_normal', label: '📦 Pixel验证', desc: '控制 Pixel验证（2 积分）' },
                                     { key: 'gemini_advanced', label: '⚡ Gemini 高级验证', desc: '控制 Gemini 高级验证（2 积分）' },
                                     { key: 'gemini_jio', label: 'Gemini 极速订阅', desc: '控制 Gemini 极速订阅（2 积分）' },
-                                    { key: 'gemini_three_month', label: 'Gemini 3-Month 订阅', desc: '控制 Gemini 3-Month 订阅（2 积分）' },
+                                    { key: 'gemini_three_month', label: 'Xiaomi 3-Month 订阅', desc: '控制 Xiaomi 三个月订阅（2 积分，xiaomi_3m）' },
                                     { key: 'gemini_sheerid', label: '🎓 Gemini SheerID 认证', desc: '控制 Gemini SheerID 教师/学生认证通道（默认 3 积分）' },
                                     { key: 'gpt_plus', label: '🤖 ChatGPT Plus 充值', desc: '控制 GPT Plus 月度充值（3 积分）' },
                                     { key: 'gpt_team', label: '👥 ChatGPT Team 邀请', desc: '控制 GPT Team 邀请功能（0.6 积分）' },
@@ -6427,6 +6370,11 @@ export default function Admin() {
                                                 <div style={{ fontSize: '13px', fontWeight: 600 }}>{s.label}</div>
                                                 <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginTop: '2px' }}>{s.desc}</div>
                                             </div>
+                                            {!serviceMaintLoaded ? (
+                                                <span style={{ fontSize: '12px', color: 'var(--text-tertiary)', padding: '4px 10px' }}>
+                                                    加载中...
+                                                </span>
+                                            ) : (
                                             <div style={{
                                                 display: 'inline-flex', gap: '3px', background: 'var(--bg-tertiary)',
                                                 padding: '3px', borderRadius: '8px', border: '1px solid var(--border-primary)',
@@ -6510,6 +6458,7 @@ export default function Admin() {
                                                     下架
                                                 </button>
                                             </div>
+                                            )}
                                         </div>
                                     );
                                 })}

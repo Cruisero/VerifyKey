@@ -1,17 +1,18 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { ThemeProvider } from './stores/ThemeContext';
 import { LanguageProvider } from './stores/LanguageContext';
 import { AuthProvider, useAuth } from './stores/AuthContext';
 import Layout from './components/Layout';
-import Home from './pages/Home';
-import Verify from './pages/Verify';
-import Profile from './pages/Profile';
-import Admin from './pages/Admin';
-import ApiDocs from './pages/ApiDocs';
-import Maintenance from './pages/Maintenance';
-import Bypass from './pages/Bypass';
-import ResetPassword from './pages/ResetPassword';
+
+const Home = lazy(() => import('./pages/Home'));
+const Verify = lazy(() => import('./pages/Verify'));
+const Profile = lazy(() => import('./pages/Profile'));
+const Admin = lazy(() => import('./pages/Admin'));
+const ApiDocs = lazy(() => import('./pages/ApiDocs'));
+const Maintenance = lazy(() => import('./pages/Maintenance'));
+const Bypass = lazy(() => import('./pages/Bypass'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 
 import './assets/styles/index.css';
 
@@ -25,8 +26,15 @@ function AppRoutes({ maintenance }) {
   // Admins bypass maintenance — they see all normal routes
   const showMaintenance = maintenance.enabled && !isAdmin;
 
+  const routeFallback = (
+    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '40vh', color: 'var(--text-tertiary, #64748b)', fontSize: '14px' }}>
+      加载中...
+    </div>
+  );
+
   if (showMaintenance) {
     return (
+      <Suspense fallback={routeFallback}>
       <Routes>
         {/* During maintenance: only admin + login + reset-password routes work */}
         <Route path="/login" element={<Home />} />
@@ -47,10 +55,12 @@ function AppRoutes({ maintenance }) {
           />
         } />
       </Routes>
+      </Suspense>
     );
   }
 
   return (
+    <Suspense fallback={routeFallback}>
     <Routes>
       {/* Normal routes */}
       <Route
@@ -92,6 +102,7 @@ function AppRoutes({ maintenance }) {
       <Route path="/pass" element={<Bypass />} />
       <Route path="/reset-password" element={<ResetPassword />} />
     </Routes>
+    </Suspense>
   );
 }
 

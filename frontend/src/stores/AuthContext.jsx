@@ -26,10 +26,12 @@ export function AuthProvider({ children }) {
         const savedToken = token || localStorage.getItem('verifykey-token');
         if (!savedToken) return;
 
-        // Poll credits silently every 3 seconds for real-time accuracy
+        // Poll credits silently every 20 seconds when tab is visible (instant refresh still happens on focus & credits:refresh)
         const interval = setInterval(() => {
-            fetchCurrentUser(savedToken, true);
-        }, 3000);
+            if (document.visibilityState === 'visible') {
+                fetchCurrentUser(savedToken, true);
+            }
+        }, 20000);
 
         // Immediate refresh when tab regains focus or becomes visible
         const handleFocus = () => {

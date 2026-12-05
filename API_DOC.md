@@ -69,8 +69,8 @@ Authorization: Bearer <your_access_token>
 {
   "email": "user@gmail.com",
   "password": "your_password",
-  "totp_secret": "JBSWY3DPEHPK3PXP", // 2FA TOTP 密钥 (Base32 编码)
-  "mode": "semi-auto", // semi-auto (Pixel验证，扣2分) / auto (高级验证，扣2分) / jio (极速订阅，扣2分) / 3-Month (3-Month 订阅，扣2分)
+  "totp_secret": "JBSWY3DPEHPK3PXP", // 2FA TOTP 密钥 Base32 编码（xiaomi_3m 必填，也支持别名 twofa）
+  "mode": "semi-auto", // semi-auto (Pixel验证，扣2分) / auto (高级验证，扣2分) / jio (极速订阅，扣2分) / xiaomi_3m (Xiaomi 三个月订阅，扣2分，兼容 3-Month)
   "priority": 0 // 优先级 (可选，默认 0)
 }
 ```
@@ -87,7 +87,7 @@ Authorization: Bearer <your_access_token>
 * **Pixel验证 (semi-auto) 扣减 2.0 积分**：登录 Google 账号获取 Google One 优惠链接，不执行自动绑卡。任务成功后返回 `url`。
 * **高级验证 (auto) 扣减 2.0 积分**：登录 + 自动绑卡 + 完成订阅。任务成功后返回 `result_msg: "订阅成功"`。
 * **极速订阅 (jio) 扣减 2.0 积分**：登录 + 自动免卡升级订阅流程。任务成功后返回 `result_msg: "激活成功"`。
-* **3-Month 订阅 (3-Month) 扣减 2.0 积分**：自动分配 3-Month 优惠试用链接 + 信用卡自动订阅。任务成功后返回 `result_msg: "3-Month 订阅成功"`。
+* **Xiaomi 3-Month 订阅 (xiaomi_3m) 扣减 2.0 积分**：Xiaomi 三个月自动订阅（代替原 `3-Month`，仍兼容传 `3-Month` / `three_month` / `3month` / `xiaomi-3m` / `xiaomi3m` / `xiaomi`）。`totp_secret`（或别名 `twofa`）必填，需提供 16 位以上 Base32 TOTP 密钥。提交受理后立即返回 `running`，建议每 5~8 秒轮询一次，成功后返回 `result_msg: "订阅成功"`。
 * **SheerID 认证 (sheerid) 扣减 3.0 积分**：零凭据认证，无需邮箱、密码和 2FA，提交后直接排队进入人工处理队列；若被取消或审核失败自动全额退还积分。任务成功后返回 `result_msg: "SheerID 认证成功"`。
 
 * **成功响应 (进入处理队列)**:
@@ -197,7 +197,7 @@ Authorization: Bearer <your_access_token>
       "quotas": {
         "auto": { "total": 100, "used": 20, "remaining": 80 },
         "jio": { "total": 50, "used": 10, "remaining": 40 },
-        "3-Month": { "total": 50, "used": 5, "remaining": 45 },
+        "xiaomi_3m": { "limit": 100, "used": 5, "remaining": 95, "unlimited": false },
         "sheerid": { "total": 20, "used": 2, "remaining": 18 }
       }
     }
@@ -305,7 +305,7 @@ Authorization: Bearer <your_access_token>
 | **Pixel验证 (semi-auto)** | **-2.0 积分** | 否 | 登录 Google 账号获取 Google One 优惠链接，不自动绑卡 |
 | **UPixel 高级验证 (auto)** | **-2.0 积分** | 否 | 登录 + 自动绑卡 + 确认订阅 |
 | **Gemini 极速订阅 (jio)** | **-2.0 积分** | 否 | 免卡自动升级订阅流程 |
-| **Gemini 3-Month 订阅 (3-Month)** | **-2.0 积分** | 否 | 自动分配 3-Month 优惠试用链接 + 信用卡自动订阅 |
+| **Xiaomi 3-Month 订阅 (xiaomi_3m)** | **-2.0 积分** | 否 | Xiaomi 三个月自动订阅（代替原 3-Month） |
 | **SheerID 认证 (sheerid)** | **-3.0 积分** | **是** | 零凭据，仅需 verificationId 链接，审核失败/取消全额退款 |
 | **ChatGPT Team 官方邀请 (gpt_team)** | **-0.6 积分** | **是** | 直发官方 Team 邀请邮件，无需密码，失败全额退款 |
 | **ChatGPT Plus 充值 (gpt_plus)** | **-3.0 积分** | 否 | ChatGPT Plus 订阅直充，失败自动退还积分 |

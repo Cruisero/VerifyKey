@@ -32,7 +32,7 @@ export default function Verify() {
     const { user, getToken, refreshUser } = useAuth();
     const navigate = useNavigate();
 
-    // Verify tier: 'standard' (UPixel 2pt) | 'pro' (2pt) | 'jio' (2pt) | 'threeMonth' (2pt) | 'sheerid'
+    // Verify tier: 'standard' (UPixel 2pt) | 'pro' (2pt) | 'jio' (2pt) | 'threeMonth' (2.5pt) | 'sheerid'
     const [verifyTier, setVerifyTier] = useState(() => {
         try {
             const cached = localStorage.getItem('onepass_service_status');
@@ -127,9 +127,12 @@ export default function Verify() {
         }
     });
 
+    const threeMonthCost = serviceStatus?.upixel?.threeMonthCost ?? 2.5;
     const tierCost = verifyTier === 'sheerid'
         ? (serviceStatus?.upixel?.sheeridCost || 3)
-        : 2;
+        : verifyTier === 'threeMonth'
+            ? threeMonthCost
+            : 2;
 
     const isStdHidden = !!(serviceStatus?.upixel?.standardHidden || serviceStatus?.hidden?.gemini_normal || serviceStatus?.manual?.gemini_normal === 'hidden');
     const isProHidden = !!(serviceStatus?.upixel?.advancedHidden || serviceStatus?.hidden?.gemini_advanced || serviceStatus?.manual?.gemini_advanced === 'hidden');
@@ -1675,7 +1678,7 @@ export default function Verify() {
                                                 <span className="credits-dot three-month"></span>
                                                 {t('tierThreeMonthTab')}
                                             </div>
-                                            <span className="credits-price-val">-2 {t('credits')}</span>
+                                            <span className="credits-price-val">-{threeMonthCost} {t('credits')}</span>
                                         </div>
                                     )}
                                     {!isSheerIdHidden && (
@@ -2133,7 +2136,7 @@ export default function Verify() {
                                                 }}
                                                 disabled={serviceStatus?.upixel?.threeMonthAvailable === false}
                                             >
-                                                <span className="tier-cost">2 {t('credits')}</span>
+                                                <span className="tier-cost">{threeMonthCost} {t('credits')}</span>
                                                 <span className="tier-tab-title">{t('tierThreeMonthTab')}</span>
                                                 {serviceStatus?.upixel?.threeMonthAvailable === false && (
                                                     <span className="tier-maint-badge">{t('underMaintenance') || '维护中'}</span>

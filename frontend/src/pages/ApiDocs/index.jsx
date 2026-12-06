@@ -38,7 +38,7 @@ const ENDPOINTS = [
                 desc: '提交 Gemini 账号验证或 SheerID 零凭据认证任务',
                 params: [
                     { name: 'Authorization', type: 'Header', required: true, desc: 'Bearer {your_api_token}' },
-                    { name: 'mode', type: 'string', required: false, desc: '验证模式：semi-auto (Pixel验证，扣2分) / auto (高级验证，扣2分) / jio (极速订阅，扣2分) / xiaomi_3m (Xiaomi 三个月订阅，扣2分，兼容 3-Month / xiaomi-3m / xiaomi3m / xiaomi) / sheerid (SheerID 认证，扣3分)。默认 semi-auto' },
+                    { name: 'mode', type: 'string', required: false, desc: '验证模式：semi-auto (Pixel验证，扣2分) / auto (高级验证，扣2分) / jio (极速订阅，扣2分) / xiaomi_3m (Xiaomi 三个月订阅，扣2.5分，兼容 3-Month / xiaomi-3m / xiaomi3m / xiaomi) / sheerid (SheerID 认证，扣3分)。默认 semi-auto' },
                     { name: 'email', type: 'string', required: false, desc: 'Google 账号邮箱 (mode 为 semi-auto / auto / jio / xiaomi_3m 时必填)' },
                     { name: 'password', type: 'string', required: false, desc: '账号密码 (mode 为 semi-auto / auto / jio / xiaomi_3m 时必填)' },
                     { name: 'totp_secret', type: 'string', required: false, desc: '2FA TOTP 密钥 Base32 编码（xiaomi_3m 必填，也支持别名 twofa）' },
@@ -271,7 +271,7 @@ const CREDITS_TABLE = [
     { service: 'Pixel验证 (semi-auto)', cost: '-2.0 积分', zeroCred: '否', note: '登录 Google 账号获取 Google One 优惠链接，不自动绑卡' },
     { service: 'UPixel 高级验证 (auto)', cost: '-2.0 积分', zeroCred: '否', note: '登录 + 自动绑卡 + 确认订阅' },
     { service: 'Gemini 极速订阅 (jio)', cost: '-2.0 积分', zeroCred: '否', note: '免卡自动升级订阅流程' },
-    { service: 'Xiaomi 3-Month 订阅 (xiaomi_3m)', cost: '-2.0 积分', zeroCred: '否', note: 'Xiaomi 三个月自动订阅（代替原 3-Month）' },
+    { service: 'Xiaomi 3-Month 订阅 (xiaomi_3m)', cost: '-2.5 积分', zeroCred: '否', note: 'Xiaomi 三个月自动订阅（代替原 3-Month）' },
     { service: 'SheerID 零凭据认证 (sheerid)', cost: '-3.0 积分', zeroCred: '是', note: '零凭据，仅需 verificationId 链接，审核失败/取消全额退款' },
     { service: 'ChatGPT Team 官方邀请 (gpt_team)', cost: '-0.6 积分', zeroCred: '是', note: '直发官方 Team 邀请邮件，无需账号密码，失败全额退款' },
     { service: 'ChatGPT Plus 充值 (gpt_plus)', cost: '-3.0 积分', zeroCred: '否', note: 'ChatGPT Plus 订阅直充，失败自动退还积分' },

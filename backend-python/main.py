@@ -559,7 +559,7 @@ def broadcast_verify_event(event: dict):
                 _source = event.get("source", "")
                 _COST_BY_SOURCE = {
                     "pixel": 2.0, "pixel_auto": 2.0, "pixel_jio": 2.0,
-                    "pixel_three_month": 2.0, "pixel_sheerid": 3.0,
+                    "pixel_three_month": 2.5, "pixel_sheerid": 3.0,
                     "kpixel": 2.0, "vpixel": 2.0, "ypixel": 1.0,
                     "pro_submit": 2.0,
                     "gpt": 1.5,
@@ -6444,7 +6444,9 @@ async def override_verification_status(record_id: str, request: ManualOverrideRe
                     cost = 2.0
                 elif via == "pixel_sheerid":
                     cost = 3.0
-                elif via in ("pixel_auto", "pixel_jio", "pixel_three_month"):
+                elif via == "pixel_three_month":
+                    cost = 2.5
+                elif via in ("pixel_auto", "pixel_jio"):
                     cost = 2.0
                 elif via == "pro_submit":
                     cost = 2.0
@@ -6658,7 +6660,9 @@ async def override_verification_by_vid(request: VidOverrideRequest):
                     cost = 2.0
                 elif via == "pixel_sheerid":
                     cost = 3.0
-                elif via in ("pixel_auto", "pixel_jio", "pixel_three_month"):
+                elif via == "pixel_three_month":
+                    cost = 2.5
+                elif via in ("pixel_auto", "pixel_jio"):
                     cost = 2.0
                 elif via == "pro_submit":
                     cost = 2.0
@@ -8771,6 +8775,7 @@ async def get_service_status(manual_only: bool = False):
             "jioReason": jio_reason or upixel_jio_reason,
             "threeMonthReason": three_month_reason or upixel_three_month_reason,
             "sheeridReason": sheerid_reason or upixel_sheerid_reason,
+            "threeMonthCost": float(pixel_cfg.get("threeMonthCost", 2.5)),
             "sheeridCost": float(pixel_cfg.get("sheeridCost", 3.0)),
             "ypixelUp": ypixel_ok, "standardAvailable": standard_available,
         },
@@ -9236,9 +9241,9 @@ async def _repair_timeout_failed_tasks():
             if "sheerid" in current_via:
                 sse_source = "pixel_sheerid"
                 sweep_cost = float(pixel.get("sheeridCost", 3.0))
-            elif "three_month" in current_via or "3month" in current_via:
+            elif "three_month" in current_via or "3month" in current_via or "xiaomi" in current_via:
                 sse_source = "pixel_three_month"
-                sweep_cost = float(pixel.get("threeMonthCost", 2.0))
+                sweep_cost = float(pixel.get("threeMonthCost", 2.5))
             elif "jio" in current_via:
                 sse_source = "pixel_jio"
                 sweep_cost = float(pixel.get("jioCost", 2.0))
@@ -9707,7 +9712,7 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
         cost = float(pixel_cfg.get("sheeridCost", 3.0))
         sse_source = "pixel_sheerid"
     elif is_3m:
-        cost = float(pixel_cfg.get("threeMonthCost", 2.0))
+        cost = float(pixel_cfg.get("threeMonthCost", 2.5))
         sse_source = "pixel_three_month"
     elif request.mode == "jio":
         cost = float(pixel_cfg.get("jioCost", 2.0))
@@ -10144,7 +10149,7 @@ async def pixel_get_job(job_id: str):
                             recover_cost = float(pixel_cfg.get("sheeridCost", 3.0))
                             recover_mode = "sheerid"
                         elif "three_month" in (row_via or "") or "3month" in (row_via or "") or "xiaomi" in (row_via or ""):
-                            recover_cost = float(pixel_cfg.get("threeMonthCost", 2.0))
+                            recover_cost = float(pixel_cfg.get("threeMonthCost", 2.5))
                             recover_mode = "xiaomi_3m"
                         elif "jio" in (row_via or ""):
                             recover_cost = float(pixel_cfg.get("jioCost", 2.0))
@@ -10319,7 +10324,7 @@ async def pixel_get_job(job_id: str):
                     if not recovered_cost or recovered_cost <= 0:
                         row_via = db_row["via"] if "via" in db_row.keys() else ""
                         if "three_month" in (row_via or "") or "3month" in (row_via or "") or "xiaomi" in (row_via or ""):
-                            recovered_cost = float(pixel_cfg.get("threeMonthCost", 2.0))
+                            recovered_cost = float(pixel_cfg.get("threeMonthCost", 2.5))
                         elif "jio" in (row_via or ""):
                             recovered_cost = float(pixel_cfg.get("jioCost", 2.0))
                         elif "auto" in (row_via or ""):
@@ -10872,7 +10877,10 @@ async def admin_recover_timeout_jobs(authorization: Optional[str] = Header(None)
                     if user_id:
                         # Restore context
                         row_via = row.get("via") or ""
-                        if "jio" in row_via:
+                        if "three_month" in row_via or "3month" in row_via or "xiaomi" in row_via:
+                            recover_cost = float(pixel_cfg.get("threeMonthCost", 2.5))
+                            recover_mode = "xiaomi_3m"
+                        elif "jio" in row_via:
                             recover_cost = float(pixel_cfg.get("jioCost", 2.0))
                             recover_mode = "jio"
                         elif "auto" in row_via:

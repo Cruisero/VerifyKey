@@ -373,7 +373,7 @@ DEFAULT_CONFIG = {
         "creditCost": 2.0,
         "autoCost": 2.0,
         "jioCost": 2.0,
-        "threeMonthCost": 2.0,
+        "threeMonthCost": 2.5,
         "sheeridCost": 3.0
     },
     
@@ -419,12 +419,14 @@ def load_config() -> dict:
             merged = _deep_merge(DEFAULT_CONFIG, config)
             _migrate_pro_credit_cost(merged)
             _migrate_standard_credit_cost(merged)
+            _migrate_three_month_credit_cost(merged)
             return merged
     except Exception as e:
         print(f"[Config] Error loading config: {e}")
     config = DEFAULT_CONFIG.copy()
     _migrate_pro_credit_cost(config)
     _migrate_standard_credit_cost(config)
+    _migrate_three_month_credit_cost(config)
     return config
 
 
@@ -441,6 +443,13 @@ def _migrate_standard_credit_cost(config: dict) -> None:
     pixel_config = config.get("pixelApi")
     if isinstance(pixel_config, dict) and pixel_config.get("creditCost") == 1.0:
         pixel_config["creditCost"] = 2.0
+
+
+def _migrate_three_month_credit_cost(config: dict) -> None:
+    """Upgrade the stored 3-Month subscription price from 2.0 to 2.5 credits."""
+    pixel_config = config.get("pixelApi")
+    if isinstance(pixel_config, dict) and pixel_config.get("threeMonthCost") == 2.0:
+        pixel_config["threeMonthCost"] = 2.5
 
 
 def save_config(config: dict) -> bool:

@@ -6350,7 +6350,7 @@ export default function Admin() {
                                     { key: 'gemini_normal', label: '📦 Pixel验证', desc: '控制 Pixel验证（2 积分）' },
                                     { key: 'gemini_advanced', label: '⚡ Gemini 高级验证', desc: '控制 Gemini 高级验证（2 积分）' },
                                     { key: 'gemini_jio', label: 'Gemini 极速订阅', desc: '控制 Gemini 极速订阅（2 积分）' },
-                                    { key: 'gemini_three_month', label: 'Xiaomi 3-Month 订阅', desc: '控制 Xiaomi 三个月订阅（2 积分，xiaomi_3m）' },
+                                    { key: 'gemini_three_month', label: 'Xiaomi 3-Month 订阅', desc: '控制 Xiaomi 三个月订阅（2.5 积分，xiaomi_3m）' },
                                     { key: 'gemini_sheerid', label: '🎓 Gemini SheerID 认证', desc: '控制 Gemini SheerID 教师/学生认证通道（默认 3 积分）' },
                                     { key: 'gpt_plus', label: '🤖 ChatGPT Plus 充值', desc: '控制 GPT Plus 月度充值（3 积分）' },
                                     { key: 'gpt_team', label: '👥 ChatGPT Team 邀请', desc: '控制 GPT Team 邀请功能（0.6 积分）' },
@@ -6391,6 +6391,7 @@ export default function Admin() {
                                                                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${_token}` },
                                                                 body: JSON.stringify({ [s.key]: val }),
                                                             });
+                                                            window.dispatchEvent(new Event('onepass-service-status-changed'));
                                                         } catch (err) {
                                                             console.warn('Service status update failed:', err);
                                                         }
@@ -6417,6 +6418,7 @@ export default function Admin() {
                                                                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${_token}` },
                                                                 body: JSON.stringify({ [s.key]: val }),
                                                             });
+                                                            window.dispatchEvent(new Event('onepass-service-status-changed'));
                                                         } catch (err) {
                                                             console.warn('Service status update failed:', err);
                                                         }
@@ -6443,6 +6445,7 @@ export default function Admin() {
                                                                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${_token}` },
                                                                 body: JSON.stringify({ [s.key]: val }),
                                                             });
+                                                            window.dispatchEvent(new Event('onepass-service-status-changed'));
                                                         } catch (err) {
                                                             console.warn('Service status update failed:', err);
                                                         }

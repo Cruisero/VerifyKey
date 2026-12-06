@@ -34,6 +34,23 @@ export default function Layout({ children }) {
     const [wechatCopied, setWechatCopied] = useState(false);
     const csRef = useRef(null);
 
+    // Service status (used to hide SheerID-specific UI when delisted)
+    const [serviceStatus, setServiceStatus] = useState(() => {
+        try {
+            const cached = localStorage.getItem('onepass_service_status');
+            return cached ? JSON.parse(cached) : null;
+        } catch {
+            return null;
+        }
+    });
+
+    const isSheerIdHidden = !!(
+        serviceStatus?.upixel?.sheeridHidden ||
+        serviceStatus?.hidden?.gemini_sheerid ||
+        serviceStatus?.manual?.gemini_sheerid === 'hidden' ||
+        serviceStatus?.manual?.gemini_sheerid === 'delisted'
+    );
+
     const dropdownRef = useRef(null);
     const inviteRef = useRef(null);
     const creditsRef = useRef(null);
@@ -48,6 +65,28 @@ export default function Layout({ children }) {
             .then(r => r.ok ? r.json() : null)
             .then(data => { if (data) setConfig(data); })
             .catch(() => {});
+    }, []);
+
+    useEffect(() => {
+        const fetchServiceStatus = async () => {
+            try {
+                const res = await fetch(`${API_BASE}/api/service-status`);
+                if (res.ok) {
+                    const data = await res.json();
+                    setServiceStatus(data);
+                    try {
+                        localStorage.setItem('onepass_service_status', JSON.stringify(data));
+                    } catch {}
+                }
+            } catch {}
+        };
+        fetchServiceStatus();
+        const interval = setInterval(fetchServiceStatus, 15000);
+        window.addEventListener('onepass-service-status-changed', fetchServiceStatus);
+        return () => {
+            clearInterval(interval);
+            window.removeEventListener('onepass-service-status-changed', fetchServiceStatus);
+        };
     }, []);
 
     useEffect(() => {
@@ -444,22 +483,24 @@ export default function Layout({ children }) {
                 </div>
             )}
 
-            {/* Extract Link Float Button (Left) */}
-            <div className="extract-link-float-container">
-                <a
-                    href="https://onepass.fun/bookmarklet.html"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="extract-link-float-btn"
-                    title={t('extractLink') || '提取链接'}
-                >
-                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="extract-link-float-svg">
-                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
-                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
-                    </svg>
-                    <span className="extract-link-float-text">{t('extractLink') || '提取链接'}</span>
-                </a>
-            </div>
+            {/* Extract Link Float Button (Left) - hidden when Gemini SheerID service is delisted */}
+            {!isSheerIdHidden && (
+                <div className="extract-link-float-container">
+                    <a
+                        href="https://onepass.fun/bookmarklet.html"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="extract-link-float-btn"
+                        title={t('extractLink') || '提取链接'}
+                    >
+                        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="extract-link-float-svg">
+                            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                        </svg>
+                        <span className="extract-link-float-text">{t('extractLink') || '提取链接'}</span>
+                    </a>
+                </div>
+            )}
         </div>
     );
 }

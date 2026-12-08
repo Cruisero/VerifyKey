@@ -1828,7 +1828,7 @@ export default function Verify() {
                                     ) : effectiveTutorialMode === 'threeMonth' ? (
                                         /* 3-Month 三个月订阅教程 */
                                         <div className="sheerid-guide-container">
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px', fontSize: '13px' }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px', fontSize: '13px' }}>
                                                 <strong>🔐 {t('threeMonth2faToolLabel')}</strong>
                                                 <a
                                                     href="https://2fa.fun"
@@ -1837,6 +1837,17 @@ export default function Verify() {
                                                     className="sheerid-portal-btn"
                                                 >
                                                     https://2fa.fun ↗
+                                                </a>
+                                            </div>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px', fontSize: '13px' }}>
+                                                <strong>📖 {t('threeMonth2faGuideLabel')}</strong>
+                                                <a
+                                                    href="https://haodongxi.shop/blog/%E4%BB%80%E4%B9%88%E6%98%AF%E8%B0%B7%E6%AD%8C2FA%E4%B8%A4%E6%AD%A5%E9%AA%8C%E8%AF%81%E5%A6%82%E4%BD%95%E5%BC%80%E5%90%AF"
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="sheerid-portal-btn"
+                                                >
+                                                    {t('threeMonth2faGuideBtn')}
                                                 </a>
                                             </div>
 

@@ -491,8 +491,21 @@ export default function Verify() {
             const cleanLine = line.trim();
             if (!cleanLine || cleanLine.startsWith('#')) continue;
 
-            // Split by delimiters: ----, ---, --, |, ｜, commas, tabs, 2+ spaces
-            let parts = cleanLine.split(/----+|---+|--+|[|｜]+|[,，\t]+|(?:\s{2,})/);
+            // Detect primary delimiter by priority so characters inside passwords (e.g. commas, pipes) aren't split
+            let parts;
+            if (/----+/.test(cleanLine)) {
+                parts = cleanLine.split(/----+/);
+            } else if (/---+/.test(cleanLine)) {
+                parts = cleanLine.split(/---+/);
+            } else if (/--+/.test(cleanLine)) {
+                parts = cleanLine.split(/--+/);
+            } else if (cleanLine.includes('\t')) {
+                parts = cleanLine.split(/\t+/);
+            } else if (/[|｜]/.test(cleanLine)) {
+                parts = cleanLine.split(/[|｜]+/);
+            } else {
+                parts = cleanLine.split(/[,，]+|(?:\s{2,})/);
+            }
             parts = parts.map(p => p.trim()).filter(p => p);
 
             if (parts.length < 2) continue;
@@ -530,9 +543,9 @@ export default function Verify() {
                     // Skip pure year numbers (e.g. "2024")
                     if (/^\d{4}$/.test(part)) continue;
 
-                    // Collect 8-digit backup codes (single or space-separated within one field)
-                    if (/^\d{8}(?:\s+\d{8})*$/.test(part)) {
-                        backupCodes.push(...part.split(/\s+/));
+                    // Collect 8-digit backup codes (single, space- or comma-separated within one field)
+                    if (/^\d{8}(?:[\s,，]+\d{8})*$/.test(part)) {
+                        backupCodes.push(...part.split(/[\s,，]+/));
                         continue;
                     }
 
@@ -1304,10 +1317,17 @@ export default function Verify() {
                     return;
                 }
                 // Validate TOTP secret: must be Base32 (letters+digits), not a pure-digit code
-                const trimmedTotp = singleTotp.trim();
+                const trimmedTotp = normalize2faSecret(singleTotp);
                 if (/^\d{4,8}$/.test(trimmedTotp)) {
                     setTotpError(t('alertTotpNotSecret'));
                     return;
+                }
+                if (verifyTier === 'threeMonth') {
+                    const cleanB32 = trimmedTotp.toUpperCase().replace(/=+$/, '');
+                    if (!/^[A-Z2-7]{16,64}$/.test(cleanB32)) {
+                        setTotpError(t('alertTotpInvalidBase32'));
+                        return;
+                    }
                 }
                 accounts = [{ email: normalizeGmailEmail(singleEmail), password: singlePassword.trim(), totp_secret: trimmedTotp }];
             }
@@ -2293,7 +2313,7 @@ export default function Verify() {
                                                         <input
                                                             type="text"
                                                             className={`input pixel-field${totpError ? ' field-error' : ''}`}
-                                                            placeholder="JBSWY3DPEHPK3PXP (Base32)"
+                                                            placeholder="NDWFIIYJBXUGL2XTAUQBEYDDF77QNHZ4 (Base32)"
                                                             value={singleTotp}
                                                             onChange={e => {
                                                                 setSingleTotp(e.target.value.toUpperCase());

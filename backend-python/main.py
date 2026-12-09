@@ -9670,8 +9670,17 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
         raise HTTPException(status_code=503, detail=_get_err_msg(val_3m, "Xiaomi 3-Month 订阅"))
 
     normalized_totp_secret = _normalize_pixel_2fa(request.totp_secret or request.twofa or "")
-    if is_3m and not normalized_totp_secret:
-        raise HTTPException(status_code=400, detail="Xiaomi 三个月模式必须提供 2FA 密钥")
+    if is_3m:
+        if not normalized_totp_secret:
+            raise HTTPException(status_code=400, detail="Xiaomi 三个月模式必须提供 2FA 密钥")
+        if re.fullmatch(r"\d{6}", normalized_totp_secret):
+            raise HTTPException(status_code=400, detail="2FA 密钥格式错误：请填写 16 位以上 Base32 原始密钥，不能填写 6 位动态验证码")
+        if "," in normalized_totp_secret:
+            raise HTTPException(status_code=400, detail="2FA 密钥格式错误：Xiaomi 三个月模式需提供 16 位以上 Base32 原始 TOTP 密钥，不支持 8 位备用码")
+        clean_b32 = normalized_totp_secret.upper().rstrip("=")
+        if not re.fullmatch(r"[A-Z2-7]{16,64}", clean_b32):
+            raise HTTPException(status_code=400, detail="2FA 密钥格式无效：需提供 16-64 位 Base32 编码密钥（仅含字母 A-Z 和数字 2-7，如 NDWFIIYJBXUGL2XTAUQBEYDDF77QNHZ4）")
+        normalized_totp_secret = clean_b32
 
     val_jio = _pixel_maint.get("gemini_jio") or _pixel_maint.get("upixel_jio")
     if request.mode == "jio" and _is_maint_or_hidden(val_jio):
@@ -10049,30 +10058,72 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
 
             # Other non-200/non-409 errors: refund credits
             refund_result = _refund_user_credits(user_id, cost, request.email, via="pixel_submit")
+            raw_body = (resp.text or "").strip()
+            logging.warning(
+                f"[Pixel] Upstream HTTP {resp.status_code} for {request.email} "
+                f"(mode={payload.get('mode')}, user={user_id}): {raw_body[:500]}"
+            )
+            msg = ""
+            code = ""
             try:
                 err = resp.json()
-                detail = err.get("detail", {})
-                if isinstance(detail, dict):
-                    msg = detail.get("message", f"Pixel API 错误: HTTP {resp.status_code}")
-                    code = detail.get("code", "")
-                else:
-                    msg = str(detail)
-                    code = ""
+                if isinstance(err, dict):
+                    detail = err.get("detail")
+                    if isinstance(detail, dict):
+                        code = str(detail.get("code") or "")
+                        msg = str(detail.get("message") or detail.get("msg") or detail.get("error") or "")
+                    elif isinstance(detail, list) and detail:
+                        parts = []
+                        for item in detail:
+                            if isinstance(item, dict):
+                                loc = ".".join(str(x) for x in item.get("loc", []) if x != "body")
+                                item_msg = item.get("msg") or item.get("message") or str(item)
+                                parts.append(f"{loc}: {item_msg}" if loc else str(item_msg))
+                            else:
+                                parts.append(str(item))
+                        msg = "; ".join(parts)
+                    elif isinstance(detail, str) and detail.strip():
+                        msg = detail.strip()
+
+                    if not msg:
+                        msg = str(err.get("message") or err.get("msg") or err.get("error") or err.get("reason") or "")
+                    if not code:
+                        top_code = err.get("code")
+                        if top_code:
+                            code = str(top_code)
+                        elif err.get("error") and msg and str(err.get("error")) != msg:
+                            code = str(err.get("error"))
+                elif err is not None:
+                    msg = str(err).strip()
             except Exception:
-                msg = f"Pixel API 错误: HTTP {resp.status_code}"
-                code = ""
-            final_detail = f"{code}: {msg}" if code else msg
-            _record_submit_failure(
-                "pixel",
-                final_detail,
-                email=request.email,
-                user_id=user_id,
-                method="pixel_api",
-                http_status=resp.status_code,
-                upstream_status=resp.status_code,
-                refunded=refund_result.get("refunded", False),
-                via=sse_source,
-            )
+                pass
+            if not msg:
+                msg = raw_body[:300] if raw_body else f"Pixel API 错误: HTTP {resp.status_code}"
+            final_detail = f"{code}: {msg}" if (code and code not in msg) else msg
+            if resp.status_code in (400, 422):
+                # Client-side parameter rejection: notify live monitor but do not pollute verification_history failure metrics
+                _broadcast_submit_failure(
+                    "pixel",
+                    final_detail,
+                    email=request.email,
+                    user_id=user_id,
+                    method="pixel_api",
+                    http_status=resp.status_code,
+                    upstream_status=resp.status_code,
+                    refunded=refund_result.get("refunded", False),
+                )
+            else:
+                _record_submit_failure(
+                    "pixel",
+                    final_detail,
+                    email=request.email,
+                    user_id=user_id,
+                    method="pixel_api",
+                    http_status=resp.status_code,
+                    upstream_status=resp.status_code,
+                    refunded=refund_result.get("refunded", False),
+                    via=sse_source,
+                )
             raise HTTPException(status_code=resp.status_code, detail=final_detail)
 
     except httpx.HTTPError as e:

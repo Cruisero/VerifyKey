@@ -355,6 +355,7 @@ DEFAULT_CONFIG = {
 
     # Feature flags
     "features": {
+        "showLiveStatus": True,
         "showSubscriptionTool": False,
         "showGptRechargeTab": True
     },

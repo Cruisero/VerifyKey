@@ -8769,6 +8769,7 @@ async def get_service_status(manual_only: bool = False):
     gpt_team_reason = ("该服务已下架" if gpt_team_hidden else "管理员手动维护中") if gpt_team_maint else ""
 
     return {
+        "showLiveStatus": config.get("features", {}).get("showLiveStatus", True),
         "upixel": {
             "available": upixel_ok, "reason": upixel_reason,
             "normalAvailable": standard_available,

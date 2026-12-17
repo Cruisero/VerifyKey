@@ -94,6 +94,8 @@ export default function Verify() {
     const [verifyStatus, setVerifyStatus] = useState('ready');
     const [results, setResults] = useState([]);
     const [statusData, setStatusData] = useState([]);
+    const [showLiveStatus, setShowLiveStatus] = useState(false);
+    const liveStatusEnabled = useRef(false);
     const [showHistory, setShowHistory] = useState(false);
     const [historyData, setHistoryData] = useState([]);
     const [showGptHistory, setShowGptHistory] = useState(false);
@@ -311,11 +313,12 @@ export default function Verify() {
 
     // Fetch verification history from API
     const fetchHistory = useCallback(async () => {
+        if (!liveStatusEnabled.current) return;
         try {
             const res = await fetch(`${API_BASE}/api/verify/history`);
             if (res.ok) {
                 const data = await res.json();
-                if (data.history && Array.isArray(data.history)) {
+                if (liveStatusEnabled.current && Array.isArray(data.history)) {
                     setStatusData(data.history);
                 }
             }
@@ -325,10 +328,19 @@ export default function Verify() {
     }, []);
 
     useEffect(() => {
+        liveStatusEnabled.current = showLiveStatus;
+        if (!showLiveStatus) {
+            setStatusData([]);
+            setHoveredItem(null);
+            return;
+        }
         fetchHistory();
         const interval = setInterval(fetchHistory, 30000);
-        return () => clearInterval(interval);
-    }, [fetchHistory]);
+        return () => {
+            liveStatusEnabled.current = false;
+            clearInterval(interval);
+        };
+    }, [fetchHistory, showLiveStatus]);
 
     // Fetch config
     useEffect(() => {
@@ -382,6 +394,7 @@ export default function Verify() {
                 if (res.ok) {
                     const data = await res.json();
                     setServiceStatus(data);
+                    setShowLiveStatus(data.showLiveStatus !== false);
                     try {
                         localStorage.setItem('onepass_service_status', JSON.stringify(data));
                     } catch {}
@@ -3386,47 +3399,51 @@ export default function Verify() {
                     {/* Dashboard Content - Live Status (pixel tab only) */}
                     {serviceTab === 'pixel' && (
                         <div className="live-status-section card">
-                            <div className="section-header">
-                                <h2>{t('liveStatusTitle')}</h2>
-                                <div className="status-legend">
-                                    <span className="legend-item">
-                                        <span className="legend-dot pass"></span>
-                                        {liveStats.pass} Pass
-                                    </span>
-                                    <span className="legend-item">
-                                        <span className="legend-dot failed"></span>
-                                        {liveStats.failed} Failed
-                                    </span>
-                                </div>
-                                {statusData.length > 0 && (
-                                    <span className="status-updated-time">
-                                        updated: {formatTime(statusData[statusData.length - 1]?.timestamp)}
-                                    </span>
-                                )}
-                            </div>
-                            <div className="status-grid-container">
-                                <div className="status-grid three-rows">
-                                    {statusData.slice(-120).map((item) => (
-                                        <div
-                                            key={item.id}
-                                            className={`status-block ${item.status}`}
-                                            onMouseEnter={() => setHoveredItem(item)}
-                                            onMouseLeave={() => setHoveredItem(null)}
-                                        >
-                                            {hoveredItem?.id === item.id && (
-                                                <div className="status-tooltip">
-                                                    <span className="tooltip-status">
-                                                        {item.status === 'pass' ? '✓ Pass' :
-                                                            item.status === 'failed' ? '✕ Failed' :
-                                                                '⏳ Processing'}
-                                                    </span>
-                                                    <span className="tooltip-time">{formatTime(item.timestamp)}</span>
-                                                </div>
-                                            )}
+                            {showLiveStatus && (
+                                <>
+                                    <div className="section-header">
+                                        <h2>{t('liveStatusTitle')}</h2>
+                                        <div className="status-legend">
+                                            <span className="legend-item">
+                                                <span className="legend-dot pass"></span>
+                                                {liveStats.pass} Pass
+                                            </span>
+                                            <span className="legend-item">
+                                                <span className="legend-dot failed"></span>
+                                                {liveStats.failed} Failed
+                                            </span>
                                         </div>
-                                    ))}
-                                </div>
-                            </div>
+                                        {statusData.length > 0 && (
+                                            <span className="status-updated-time">
+                                                updated: {formatTime(statusData[statusData.length - 1]?.timestamp)}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="status-grid-container">
+                                        <div className="status-grid three-rows">
+                                            {statusData.slice(-120).map((item) => (
+                                                <div
+                                                    key={item.id}
+                                                    className={`status-block ${item.status}`}
+                                                    onMouseEnter={() => setHoveredItem(item)}
+                                                    onMouseLeave={() => setHoveredItem(null)}
+                                                >
+                                                    {hoveredItem?.id === item.id && (
+                                                        <div className="status-tooltip">
+                                                            <span className="tooltip-status">
+                                                                {item.status === 'pass' ? '✓ Pass' :
+                                                                    item.status === 'failed' ? '✕ Failed' :
+                                                                        '⏳ Processing'}
+                                                            </span>
+                                                            <span className="tooltip-time">{formatTime(item.timestamp)}</span>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </>
+                            )}
                             <div className="tips-inline">
                                 <div className="tips-content">
                                     {tipsContent ? (

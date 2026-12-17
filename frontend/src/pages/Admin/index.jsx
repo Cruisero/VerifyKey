@@ -3340,6 +3340,31 @@ export default function Admin() {
     const auditLogSearchTimer = useRef(null);
 
     // Verification history state
+    const [savingLiveStatus, setSavingLiveStatus] = useState(false);
+    const [liveStatusError, setLiveStatusError] = useState('');
+    const showLiveStatus = config?.features?.showLiveStatus !== false;
+
+    const toggleLiveStatus = async () => {
+        if (!config || savingLiveStatus || !can('manage_config')) return;
+        const enabled = !showLiveStatus;
+        setSavingLiveStatus(true);
+        setLiveStatusError('');
+        try {
+            const token = user?.token || localStorage.getItem('verifykey-token');
+            const res = await fetch(`${API_BASE}/api/config`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ features: { showLiveStatus: enabled } }),
+            });
+            if (!res.ok || !(await res.json()).success) throw new Error('Save failed');
+            setConfig(prev => ({ ...prev, features: { ...prev.features, showLiveStatus: enabled } }));
+        } catch {
+            setLiveStatusError('保存失败，请重试');
+        } finally {
+            setSavingLiveStatus(false);
+        }
+    };
+
     const [historyData, setHistoryData] = useState([]);
     const [historyStats, setHistoryStats] = useState({ pass: 0, failed: 0, processing: 0, cancel: 0, total: 0 });
     const [hoveredStatusItem, setHoveredStatusItem] = useState(null);
@@ -6005,8 +6030,21 @@ export default function Admin() {
                         <div className="tab-content">
                             {/* Live Grid Preview */}
                             <div className="settings-section card">
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                                <div className="live-status-controls">
                                     <h3 style={{ margin: 0 }}>📋 实时验证状态</h3>
+                                    <button
+                                        type="button"
+                                        className="live-status-toggle"
+                                        role="switch"
+                                        aria-label="前台显示实时验证状态"
+                                        aria-checked={showLiveStatus}
+                                        disabled={!config || savingLiveStatus || !can('manage_config')}
+                                        onClick={toggleLiveStatus}
+                                    >
+                                        <span className="live-status-track" aria-hidden="true" />
+                                        {!config ? '加载中…' : savingLiveStatus ? '保存中…' : showLiveStatus ? '前台显示' : '前台已隐藏'}
+                                    </button>
+                                    {liveStatusError && <span role="alert" style={{ color: 'var(--color-danger, #dc2626)' }}>{liveStatusError}</span>}
                                     <div style={{ display: 'flex', gap: '14px', fontSize: '13px' }}>
                                         <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                                             <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981', display: 'inline-block' }}></span>
@@ -6018,6 +6056,9 @@ export default function Admin() {
                                         </span>
                                     </div>
                                 </div>
+                                <p className="live-status-note">
+                                    {can('manage_config') ? '关闭后，前台隐藏状态网格和统计，后台仍可查看记录。' : '仅有系统配置权限的管理员可更改前台显示。'}
+                                </p>
                                 <div className="status-grid-container">
                                     <div className="status-grid three-rows">
                                         {historyData.slice(-120).map((item) => (

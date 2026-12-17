@@ -581,6 +581,9 @@ https://services.sheerid.com/verify/...?verificationId=699528d723c407520aeadc45
 
         // Maintenance Page
         underMaintenance: '维护中',
+        serviceOperational: '正常运行',
+        serviceChecking: '检测中',
+        serviceUnknown: '状态未知',
         maintenanceMsg: '系统维护中，请稍后再试',
         etaLabel: '预计恢复时间: {time}',
         maintenanceSub: '我们正在进行系统升级，请稍后访问',
@@ -1178,6 +1181,9 @@ Failed verification does not consume quota.`,
 
         // Maintenance Page
         underMaintenance: 'Under Maintenance',
+        serviceOperational: 'Operational',
+        serviceChecking: 'Checking',
+        serviceUnknown: 'Status unknown',
         maintenanceMsg: 'System is undergoing maintenance, please try again later',
         etaLabel: 'Estimated recovery time: {time}',
         maintenanceSub: 'We are performing system upgrades, please visit again later',

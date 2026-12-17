@@ -157,6 +157,17 @@ export default function Verify() {
     const isThreeMonthInMaint = !isThreeMonthHidden && serviceStatus?.upixel?.threeMonthAvailable === false;
     const isG3mInMaint = !isG3mHidden && serviceStatus?.upixel?.g3mAvailable === false;
     const isSheerIdInMaint = !isSheerIdHidden && serviceStatus?.upixel?.sheeridAvailable === false;
+    const [statusCheck, setStatusCheck] = useState('checking');
+    const hasAvailableService = (!isStdHidden && !isStandardInMaint) ||
+        (!isProHidden && !isProInMaint) ||
+        (!isJioHidden && !isJioInMaint) ||
+        (!isThreeMonthHidden && !isThreeMonthInMaint) ||
+        (!isG3mHidden && !isG3mInMaint) ||
+        (!isSheerIdHidden && !isSheerIdInMaint);
+    const serviceHealth = statusCheck === 'ready'
+        ? (hasAvailableService ? 'operational' : 'maintenance')
+        : statusCheck;
+
     const isCurrentTierInMaint = (verifyTier === 'standard' && isStandardInMaint) ||
                                 (verifyTier === 'pro' && isProInMaint) ||
                                 (verifyTier === 'jio' && isJioInMaint) ||
@@ -391,15 +402,17 @@ export default function Verify() {
         const fetchServiceStatus = async () => {
             try {
                 const res = await fetch(`${API_BASE}/api/service-status`);
-                if (res.ok) {
-                    const data = await res.json();
-                    setServiceStatus(data);
-                    setShowLiveStatus(data.showLiveStatus !== false);
-                    try {
-                        localStorage.setItem('onepass_service_status', JSON.stringify(data));
-                    } catch {}
-                }
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const data = await res.json();
+                if (!data?.upixel) throw new Error('Missing service status');
+                setServiceStatus(data);
+                setStatusCheck('ready');
+                setShowLiveStatus(data.showLiveStatus !== false);
+                try {
+                    localStorage.setItem('onepass_service_status', JSON.stringify(data));
+                } catch {}
             } catch (e) {
+                setStatusCheck('unknown');
                 console.warn('Failed to fetch service status:', e);
             }
         };
@@ -1653,11 +1666,21 @@ export default function Verify() {
                 {/* Header */}
                 <div className="welcome-section">
                     <div className="welcome-content">
-                        <h1 className="welcome-title">
-                            <span className="gradient-text">
-                                {effectiveTutorialMode === 'sheerid' && serviceTab === 'pixel' ? t('welcomeTitleSheerId') : t('welcomeTitle')}
+                        <div className="verify-title-row">
+                            <h1 className="welcome-title">
+                                <span className="gradient-text">
+                                    {effectiveTutorialMode === 'sheerid' && serviceTab === 'pixel' ? t('welcomeTitleSheerId') : t('welcomeTitle')}
+                                </span>
+                            </h1>
+                            <span className={`service-health ${serviceHealth}`} role="status">
+                                {t({
+                                    operational: 'serviceOperational',
+                                    maintenance: 'underMaintenance',
+                                    checking: 'serviceChecking',
+                                    unknown: 'serviceUnknown',
+                                }[serviceHealth])}
                             </span>
-                        </h1>
+                        </div>
                         <p className="welcome-desc">
                             {effectiveTutorialMode === 'sheerid' && serviceTab === 'pixel' ? t('welcomeDescSheerId') : t('welcomeDesc')}
                         </p>

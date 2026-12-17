@@ -17,6 +17,59 @@
     margin-bottom: var(--spacing-xs);
 }
 
+.verify-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    margin-bottom: var(--spacing-xs);
+}
+
+.verify-title-row .welcome-title { margin-bottom: 0; }
+
+.verify-title-row .service-health {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 11px;
+    border-radius: 999px;
+    color: var(--text-secondary);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-primary);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
+.verify-title-row .service-health::before {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--indicator, currentColor);
+    box-shadow: 0 0 0 3px var(--halo, transparent);
+}
+
+.verify-title-row .service-health.operational {
+    --indicator: #10b981;
+    --halo: rgba(16, 185, 129, .14);
+    color: #047857;
+    background: rgba(16, 185, 129, .08);
+    border-color: rgba(16, 185, 129, .24);
+}
+
+.verify-title-row .service-health.maintenance {
+    --indicator: #f59e0b;
+    --halo: rgba(245, 158, 11, .16);
+    color: #92400e;
+    background: rgba(245, 158, 11, .09);
+    border-color: rgba(245, 158, 11, .28);
+}
+
+[data-theme='dark'] .verify-title-row .operational { color: #6ee7b7; }
+[data-theme='dark'] .verify-title-row .maintenance { color: #fcd34d; }
+
 .welcome-desc {
     color: var(--text-secondary);
     font-size: var(--text-base);

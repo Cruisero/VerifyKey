@@ -419,11 +419,14 @@ def _build_user_active_verifications(user_id: int) -> list:
         if status != "processing":
             continue
 
+        is_g3m = task_type == "pixel" and payload.get("mode") == "g3m"
+        snapshot = (_pixel_job_context.get(task_id) or {}).get("queue_snapshot", {}) if is_g3m else {}
         active_items.append({
             "id": task_id,
             "verificationId": task_id,
             "type": "pixel",
-            "source": source_label_map[task_type],
+            "source": "pixel_g3m" if is_g3m else source_label_map[task_type],
+            **snapshot,
             "status": status,
             "email": payload.get("email") or "",
             "message": message,
@@ -9960,6 +9963,9 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
             )
             conn.commit()
 
+            snapshot = g3m.queue_snapshot(data) if is_g3m else {}
+            if is_g3m:
+                _pixel_job_context[job_id]["queue_snapshot"] = snapshot
             # Broadcast initial submitted event for admin SSE
             event_meta = _build_verify_event_meta(sse_source_tag, request.email, user_id, "pixel_api")
             broadcast_verify_event({
@@ -9969,6 +9975,7 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
                 "status": data.get("status", "queued"),
                 "step": "submitted",
                 "message": init_msg,
+                **snapshot,
                 **event_meta,
             })
 
@@ -9978,6 +9985,10 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
                 "queue_position": data.get("queue_position", -1),
                 "estimated_wait_seconds": data.get("estimated_wait_seconds", 0),
             }
+            if is_g3m:
+                for field in ("queue_total", "eta_min_minutes", "eta_max_minutes", "stage_label", "stage", "total_stages"):
+                    if field in data:
+                        resp_result[field] = data[field]
             if is_g3m or is_3m:
                 resp_result["mode"] = effective_mode
             if is_sheerid:
@@ -10380,12 +10391,17 @@ async def pixel_get_job(job_id: str):
         elif upstream_status in ("queued", "running") and event_meta:
             # Broadcast progress for admin SSE
             queue_pos = data.get("queue_position", -1)
-            estimated_wait = data.get("estimated_wait_seconds", 0)
+            snapshot = g3m.queue_snapshot(data) if mode_val == "g3m" else {}
+            if snapshot:
+                ctx["queue_snapshot"] = snapshot
+                queue_pos = queue_pos if isinstance(queue_pos, int) else -1
             stage = data.get("stage", 0)
             total_stages = data.get("total_stages", 6)
             stage_label = data.get("stage_label", "")
             is_sheerid_task = (mode_val == "sheerid") or ("sheerid" in sse_source) or (data.get("mode") == "sheerid")
-            if upstream_status == "queued":
+            if snapshot and (queue_pos >= 0 or stage_label == "PENDING"):
+                msg = f"排队中（第 {queue_pos} 位）" if queue_pos > 0 else "排队中"
+            elif upstream_status == "queued":
                 if is_sheerid_task:
                     msg = data.get("message") or (f"⏳ 排队中 (第 {queue_pos + 1} 位)" if queue_pos >= 0 else "⏳ 已提交 SheerID 验证任务，等待人工处理")
                 elif queue_pos >= 0:
@@ -10404,6 +10420,8 @@ async def pixel_get_job(job_id: str):
                 "totalStages": total_stages,
                 "stageLabel": stage_label,
                 "queuePosition": queue_pos,
+                "estimatedWait": data.get("estimated_wait_seconds", 0),
+                **snapshot,
                 "message": msg,
                 **event_meta,
             })
@@ -11077,7 +11095,10 @@ async def admin_recover_timeout_jobs(authorization: Optional[str] = Header(None)
                                     qp = d.get("queue_position", -1)
                                     stg = d.get("stage", 0)
                                     ts = d.get("total_stages", 6)
-                                    if st == "queued" and qp >= 0:
+                                    snapshot = g3m.queue_snapshot(d) if mode_rec == "g3m" else {}
+                                    if snapshot:
+                                        ctx["queue_snapshot"] = snapshot
+                                    if st == "queued" and isinstance(qp, int) and qp >= 0:
                                         msg = f"⏳ 排队中 (第 {qp + 1} 位)"
                                     elif st == "running":
                                         pct = min(round((stg / ts) * 100), 99) if ts > 0 else 0
@@ -11085,7 +11106,7 @@ async def admin_recover_timeout_jobs(authorization: Optional[str] = Header(None)
                                     else:
                                         msg = "⏳ 排队中..."
                                     if evt_meta:
-                                        broadcast_verify_event({"type": "progress", "vid": job_id, "step": "processing", "status": st, "message": msg, **evt_meta})
+                                        broadcast_verify_event({"type": "progress", "vid": job_id, "step": "processing", "status": st, "message": msg, **snapshot, **evt_meta})
                                 except Exception as poll_err:
                                     print(f"[Recovery Poll] {job_id} error: {poll_err}")
                                     continue

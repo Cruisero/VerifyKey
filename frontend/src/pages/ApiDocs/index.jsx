@@ -77,7 +77,7 @@ const ENDPOINTS = [
             {
                 method: 'GET',
                 path: '/api/pixel/jobs/{job_id}',
-                desc: '查询任务处理进度、排队位置与最终结果（支持免 Token 轮询）',
+                desc: '查询任务进度与结果（免 Token）。G3M 排队期间也可能返回 running，位次直接展示，预计等待区间单位为分钟。',
                 params: [
                     { name: 'job_id', type: 'string', required: true, desc: '提交任务时返回的 job_id（URL 路径参数）' },
                 ],
@@ -85,9 +85,13 @@ const ENDPOINTS = [
 {
   "job_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
   "status": "running",
-  "stage_label": "登录验证中",
-  "queue_position": -1,
-  "estimated_wait_seconds": 0
+  "mode": "g3m",
+  "stage_label": "PENDING",
+  "queue_position": 412,
+  "queue_total": 2950,
+  "eta_min_minutes": 22,
+  "eta_max_minutes": 31,
+  "estimated_wait_seconds": 1590
 }
 
 // 2. 成功完成状态 (Pixel验证返回优惠链接 url，SheerID/高级验证返回 result_msg)
@@ -128,10 +132,10 @@ const ENDPOINTS = [
             {
                 method: 'POST',
                 path: '/api/pixel/jobs/{job_id}/cancel',
-                desc: '取消排队中 (queued) 的验证任务 (取消成功将即时全额退还积分)',
+                desc: '申请取消排队任务，确认取消后退还积分',
                 params: [
                     { name: 'Authorization', type: 'Header', required: true, desc: 'Bearer {your_api_token}' },
-                    { name: 'job_id', type: 'string', required: true, desc: '任务 ID（URL 路径参数，必须处于 queued 状态）' },
+                    { name: 'job_id', type: 'string', required: true, desc: '任务 ID（URL 路径参数，普通任务需处于 queued，G3M 和 Xiaomi 可在实际执行前申请取消）' },
                 ],
                 response: `{
   "success": true,

@@ -14,3 +14,18 @@ def normalize_secret(raw: str) -> str:
     if re.fullmatch("[A-Z2-7]{16,}", key) and not key.isdigit():
         return key
     raise ValueError("G3M 需提供至少 16 位 Base32 密钥或两组不同的 8 位备用码")
+
+
+def queue_snapshot(data: dict) -> dict:
+    """Keep only display fields in the live task context and SSE events."""
+    return {
+        "queuePosition": data.get("queue_position", -1),
+        "queueTotal": data.get("queue_total"),
+        "etaMinMinutes": data.get("eta_min_minutes"),
+        "etaMaxMinutes": data.get("eta_max_minutes"),
+        "estimatedWait": data.get("estimated_wait_seconds", 0),
+        "stageLabel": data.get("stage_label") or "",
+        "stage": data.get("stage") or 0,
+        "totalStages": data.get("total_stages") or 6,
+        "upstreamStatus": data.get("status", "queued"),
+    }

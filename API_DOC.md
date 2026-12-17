@@ -116,6 +116,7 @@ Authorization: Bearer <your_access_token>
 * **请求方法**: `GET`
 * **路径**: `/api/pixel/jobs/{job_id}`
 * **请求头**: 无需鉴权（通过 `job_id` 直接查询，便于客户端或轮询脚本直接调用）
+* G3M 排队时仍可能返回 `running`。每 8～15 秒查询一次，`queue_position` 是当前位次，`queue_total` 是队列总数。优先展示 `eta_min_minutes` 至 `eta_max_minutes` 的分钟区间，缺少区间时可参考 `estimated_wait_seconds`。未知位次为 -1，未知总数和区间为 null，未知等待秒数为 0。
 * **成功响应 (处理中)**:
   ```json
   {
@@ -185,7 +186,7 @@ Authorization: Bearer <your_access_token>
     "status": "cancelled"
   }
   ```
-  *(注: 仅处于 `queued` 排队状态的任务可被取消。取消成功后，预扣积分将即时退还。)*
+  *(注: 普通任务仅在 `queued` 时可取消。G3M 和 Xiaomi 在实际执行前可申请撤回，以上游确认为准。取消成功后，预扣积分将即时退还。)*
 
 #### 2.5 检查服务状态与业务配额
 * **健康检查**: `GET /api/pixel/health`

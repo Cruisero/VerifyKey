@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isQueuedJob, canCancelPixelJob } from './jobStatus.js';
+import { isQueuedJob, canCancelPixelJob, queueFields, queueWait } from './jobStatus.js';
 
 const task = { status: 'processing', jobId: 'job1', source: 'pixel_sheerid' };
 
@@ -35,4 +35,25 @@ test('G3M accepts cancellation requests before execution even while reporting ru
     assert.equal(canCancelPixelJob({ ...job, stage: 1 }), false);
     assert.equal(canCancelPixelJob({ ...job, status: 'failed' }), false);
     assert.equal(canCancelPixelJob({ ...job, upstreamStatus: 'queued' }), true);
+});
+
+test('G3M running PENDING uses the upstream rank and ETA range, including after restore', () => {
+    const fields = queueFields({queue_position: 412, queue_total: 2950, eta_min_minutes: 22,
+        eta_max_minutes: 31, estimated_wait_seconds: 1590});
+    const job = {...task, ...fields, source: 'pixel_g3m', upstreamStatus: 'running', stage: 2, stageLabel: 'PENDING'};
+    assert.deepEqual(queueFields(job), fields);
+    assert.equal(isQueuedJob(job), true);
+    assert.equal(canCancelPixelJob(job), true);
+    assert.equal(queueWait(job, 'zh'), '22–31 分钟');
+    assert.equal(isQueuedJob({...job, status: 'success'}), false);
+    assert.equal(isQueuedJob({...job, ...queueFields({}), stageLabel: 'EXECUTING'}), false);
+});
+
+test('missing queue data is distinct from zero and wait seconds are a fallback', () => {
+    const fields = queueFields({queue_position: null, eta_min_minutes: null, eta_max_minutes: null});
+    assert.equal(fields.queuePosition, -1);
+    assert.equal(queueFields({queue_position: 0}).queuePosition, 0);
+    assert.equal(queueWait(fields, 'zh'), '');
+    assert.equal(queueWait({...fields, estimatedWait: 120}, 'zh'), '2 分钟');
+    assert.equal(queueWait({...fields, estimatedWait: 45}, 'en'), '45 sec');
 });

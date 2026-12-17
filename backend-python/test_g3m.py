@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import sqlite3
 import sys
+import time
 from typing import Optional
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -22,7 +23,7 @@ import verification_history as history
 
 def load_submission(ns):
     source = Path(__file__).with_name('main.py')
-    names = {'PixelJobRequest', 'pixel_submit_job', '_normalize_pixel_2fa', '_is_three_month_mode',
+    names = {'pixel_get_job', '_build_user_active_verifications', '_is_terminal_history_status', 'PixelJobRequest', 'pixel_submit_job', '_normalize_pixel_2fa', '_is_three_month_mode',
              '_get_pixel_failure_message', '_upsert_user_verification_result', '_get_user_verification_row',
              '_user_cdk_tag', '_finalize_user_failure', '_deduct_user_credits_or_raise', '_refund_user_credits'}
     nodes = []
@@ -53,6 +54,7 @@ class G3MTests(unittest.IsolatedAsyncioTestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         client = AsyncMock()
+        self.get = client.__aenter__.return_value.get
         self.post = client.__aenter__.return_value.post
         self.post.return_value = httpx.Response(200, json=dict(job_id='new', status='running'))
         self.ns = dict(globals(), auth=self.auth, normalize_gmail_email=str.lower,
@@ -103,6 +105,32 @@ class G3MTests(unittest.IsolatedAsyncioTestCase):
         history.transition_task_status(row['verification_id'], 'failed')
         self.auth.update_credits.assert_called_once()
         self.assertEqual(self.auth.update_credits.call_args.args, (7, 3.5))
+
+    async def test_queue_poll_event_and_refresh(self):
+        data = dict(mode='g3m', status='running', job_id='new', stage=2, stage_label='PENDING',
+                    queue_position=412, queue_total=2950, eta_min_minutes=22, eta_max_minutes=31,
+                    estimated_wait_seconds=1590)
+        self.post.return_value = httpx.Response(200, json=data)
+        self.assertEqual((await self.submit())['queue_total'], 2950)
+        self.ns['_build_verify_event_meta'].return_value = {'source': 'pixel_g3m'}
+        self.get.return_value = httpx.Response(200, json=data)
+        self.assertEqual(await self.ns['pixel_get_job']('new'), data)
+        event = self.ns['broadcast_verify_event'].call_args.args[0]
+        self.assertEqual(event['queuePosition'], 412)
+        self.assertEqual(event['estimatedWait'], 1590)
+        self.ns['_load_pending_async_tasks'] = lambda: {
+            'new': dict(type='pixel', task_id='new', payload=dict(mode='g3m', user_id=7))}
+        restored, = self.ns['_build_user_active_verifications'](7)
+        self.assertEqual(restored['source'], 'pixel_g3m')
+        self.assertEqual((restored['etaMinMinutes'], restored['etaMaxMinutes']), (22, 31))
+        self.assertFalse(self.ns['_build_user_active_verifications'](8))
+        data.update(queue_position=-1, queue_total=None, eta_min_minutes=None, eta_max_minutes=None,
+                    estimated_wait_seconds=0, stage_label='EXECUTING')
+        self.get.return_value = httpx.Response(200, json=data)
+        await self.ns['pixel_get_job']('new')
+        restored, = self.ns['_build_user_active_verifications'](7)
+        self.assertIsNone(restored['queueTotal'])
+        self.assertEqual(restored['queuePosition'], -1)
 
     async def test_unconfirmed(self):
         self.post.return_value = httpx.Response(409, json=dict(code='g3m_result_unconfirmed', job_id='old'))

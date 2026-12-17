@@ -1,3 +1,5 @@
+import QueueDetails from '../../components/QueueDetails';
+import { isQueuedJob, queueFields } from '../../utils/jobStatus';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../stores/AuthContext';
@@ -2206,6 +2208,8 @@ function PixelApiTab() {
                         stage: data.stage || 0,
                         totalStages: data.totalStages || 8,
                         stageLabel: data.stageLabel || '',
+                        upstreamStatus: data.status,
+                        ...queueFields(data),
                         message: data.message || '',
                         url: data.url || (existingIdx >= 0 ? prev[existingIdx].url : ''),
                         error: data.error || '',
@@ -2518,6 +2522,7 @@ function PixelApiTab() {
                             const sc = statusColors[job.status] || statusColors.failed;
                             const progressPercent = job.totalStages > 0 ? (job.stage / job.totalStages) * 100 : 0;
                             const isActive = job.status === 'processing' || job.status === 'submitted';
+                            const queued = isActive && isQueuedJob({ ...job, status: 'processing' });
 
                             return (
                                 <div key={job.id} style={{
@@ -2556,7 +2561,7 @@ function PixelApiTab() {
                                                 <span style={{ fontWeight: 600, fontSize: '14px', color: 'var(--text-primary)' }}>
                                                     {maskEmail(job.email)}
                                                 </span>
-                                                {isActive && (
+                                                {isActive && !queued && (
                                                     <span style={{
                                                         fontSize: '11px', padding: '1px 8px', borderRadius: '10px',
                                                         background: sc.color, color: '#fff', fontWeight: 600,
@@ -2589,7 +2594,8 @@ function PixelApiTab() {
                                             </div>
                                         </div>
                                         {/* Stage progress bar for active jobs */}
-                                        {isActive && job.totalStages > 0 && (
+                                        {queued && <QueueDetails job={job} />}
+                                        {isActive && !queued && job.totalStages > 0 && (
                                             <div style={{
                                                 height: '4px', borderRadius: '2px', marginTop: '8px',
                                                 background: 'rgba(255,255,255,0.1)', overflow: 'hidden',
@@ -2603,7 +2609,7 @@ function PixelApiTab() {
                                             </div>
                                         )}
                                         {/* Message */}
-                                        {job.message && (
+                                        {!queued && job.message && (
                                             <div style={{
                                                 fontSize: '13px', fontWeight: 600, color: sc.color,
                                                 marginTop: '4px', wordBreak: 'break-all',

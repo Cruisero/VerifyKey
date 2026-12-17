@@ -4,7 +4,8 @@ import { useLang } from '../../stores/LanguageContext';
 import { useAuth } from '../../stores/AuthContext';
 import { copyToClipboard, formatDisplayUrl } from '../../utils/clipboard';
 import ConfettiBurst from './ConfettiBurst';
-import { isQueuedJob, canCancelPixelJob } from '../../utils/jobStatus';
+import QueueDetails from '../../components/QueueDetails';
+import { isQueuedJob, canCancelPixelJob, queueFields, isG3m } from '../../utils/jobStatus';
 import './Verify.css';
 
 // API base URL
@@ -201,6 +202,14 @@ export default function Verify() {
                 const next = { ...prev };
                 let changed = false;
                 for (const r of results) {
+                    if (isQueuedJob(r)) {
+                        delete stageSnapshotRef.current[r.id];
+                        if (next[r.id] !== undefined) {
+                            delete next[r.id];
+                            changed = true;
+                        }
+                        continue;
+                    }
                     if (r.status !== 'processing' || !r.totalStages || r.totalStages <= 0) {
                         if (next[r.id] !== undefined) {
                             // Save last display pct so animation can resume from here if conditions recover
@@ -834,8 +843,9 @@ export default function Verify() {
                         source: jobSource,
                         upstreamStatus: data.status || undefined,
                         message: data.message || t('submitted'),
-                        queuePosition: data.queue_position >= 0 ? data.queue_position : -1,
-                        estimatedWait: data.estimated_wait_seconds,
+                        ...queueFields(data),
+                        stageLabel: data.stage_label || '',
+                        stage: data.stage ?? r.stage,
                     } : r
                 );
             });
@@ -1047,8 +1057,7 @@ export default function Verify() {
                             stageLabel,
                             elapsed: Math.round(elapsed),
                             upstreamStatus: status,
-                            queuePosition: data.queue_position,
-                            estimatedWait: data.estimated_wait_seconds,
+                            ...queueFields(data),
                             message: status === 'running'
                                 ? (stageLabel ? `🔄 ${stageLabel}` : (totalStages > 0 ? `${Math.min(Math.round((stage / totalStages) * 100), 99)}%` : '🔄 处理中...'))
                                 : data.queue_position >= 0
@@ -1103,8 +1112,7 @@ export default function Verify() {
             url: event.url || '',
             jobId: verificationId,
             elapsed: event.elapsed ? Math.round(event.elapsed) : 0,
-            queuePosition: typeof event.queuePosition === 'number' ? event.queuePosition : -1,
-            estimatedWait: event.estimated_wait_seconds || event.estimatedWait || 0,
+            ...queueFields(event),
         };
     }, [t]);
 
@@ -1151,7 +1159,9 @@ export default function Verify() {
                     }
                 }
                 // Preserve last known queue position — don't let -1 overwrite a valid position
-                if ((filtered.queuePosition === undefined || filtered.queuePosition < 0) && next[index].queuePosition >= 0) {
+                if (isG3m(incoming)) {
+                    filtered.stageLabel = incoming.stageLabel;
+                } else if ((filtered.queuePosition === undefined || filtered.queuePosition < 0) && next[index].queuePosition >= 0) {
                     filtered.queuePosition = next[index].queuePosition;
                 }
                 next[index] = {
@@ -1214,8 +1224,8 @@ export default function Verify() {
                     url: item.url || '',
                     jobId: item.verificationId || item.id,
                     elapsed: item.elapsed ? Math.round(item.elapsed) : 0,
-                    queuePosition: typeof item.queuePosition === 'number' ? item.queuePosition : -1,
-                    estimatedWait: item.estimatedWait || 0,
+                    ...queueFields(item),
+                    upstreamStatus: item.upstreamStatus,
                 }));
 
                 for (const item of restored) {
@@ -1454,6 +1464,8 @@ export default function Verify() {
                 jobId: '',
                 verificationId: '',
                 source: plan.source,
+                ...queueFields({}),
+                upstreamStatus: undefined,
             } : r
         ));
 
@@ -2745,7 +2757,9 @@ export default function Verify() {
                                                                         </button>
                                                                     )}
                                                                     {result.status === 'processing' && (
-                                                                        result.totalStages > 0 && !(isQueuedJob(result)) ? (() => {
+                                                                        isQueuedJob(result) ? (
+                                                                            <QueueDetails job={result} lang={lang} />
+                                                                        ) : result.totalStages > 0 ? (() => {
                                                                             const pct = visualProgress[result.id] ?? Math.min(Math.round((result.stage / result.totalStages) * 100), 99);
                                                                             return (
                                                                                 <div className="progress-bar-container">
@@ -2757,24 +2771,21 @@ export default function Verify() {
                                                                             );
                                                                         })() : (() => {
                                                                             const raw = (result.message || t('processingMsg')).replace(/^[❌✅✓✕❗⚠️🔴🟢☑️☒🔄⏳◈💎⚡✨🔗\u200d\ufe0f\s]+/, '').trim();
-                                                                            const isQueueMsg = isQueuedJob(result);
-                                                                            let displayMsg = (isQueueMsg && result.queuePosition >= 0) ? `排队中 (第 ${result.queuePosition + 1} 位)` : raw;
-                                                                            if (!isQueueMsg) {
-                                                                                if (raw.includes('自动化核验') || (raw.includes('SheerID') && (raw.includes('自动') || raw.includes('对接')))) {
-                                                                                    displayMsg = '已提交，正在自动对接处理...';
-                                                                                } else if (raw.includes('等待人工处理')) {
-                                                                                    displayMsg = '已提交，等待处理中...';
-                                                                                } else if (raw.includes('等待 SheerID 审核')) {
-                                                                                    displayMsg = '已提交，等待审核中...';
-                                                                                } else if (raw.includes('等待设备处理')) {
-                                                                                    displayMsg = '已提交，等待设备处理...';
-                                                                                } else if (raw.startsWith('已提交') && raw.length > 16) {
-                                                                                    displayMsg = '已提交，正在处理中...';
-                                                                                }
+                                                                            let displayMsg = raw;
+                                                                            if (raw.includes('自动化核验') || (raw.includes('SheerID') && (raw.includes('自动') || raw.includes('对接')))) {
+                                                                                displayMsg = '已提交，正在自动对接处理...';
+                                                                            } else if (raw.includes('等待人工处理')) {
+                                                                                displayMsg = '已提交，等待处理中...';
+                                                                            } else if (raw.includes('等待 SheerID 审核')) {
+                                                                                displayMsg = '已提交，等待审核中...';
+                                                                            } else if (raw.includes('等待设备处理')) {
+                                                                                displayMsg = '已提交，等待设备处理...';
+                                                                            } else if (raw.startsWith('已提交') && raw.length > 16) {
+                                                                                displayMsg = '已提交，正在处理中...';
                                                                             }
                                                                             return displayMsg ? (
                                                                                 <span
-                                                                                    className={isQueueMsg ? "result-queue-badge" : "result-message"}
+                                                                                    className="result-message"
                                                                                     title={raw !== displayMsg ? raw : undefined}
                                                                                 >
                                                                                     {displayMsg}

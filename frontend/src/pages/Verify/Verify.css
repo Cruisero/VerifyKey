@@ -2048,6 +2048,7 @@
 /* Verify Tier Tabs */
 .tier-tabs {
     display: flex;
+    flex-wrap: wrap;
     gap: 10px;
     margin-top: 8px;
     margin-bottom: var(--spacing-md);
@@ -2055,7 +2056,7 @@
 
 .tier-tab {
     position: relative;
-    flex: 1;
+    flex: 1 1 100px;
     display: inline-flex;
     align-items: center;
     justify-content: center;

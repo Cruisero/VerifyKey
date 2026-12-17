@@ -2185,7 +2185,7 @@ function PixelApiTab() {
         es.onmessage = (event) => {
             try {
                 const data = JSON.parse(event.data);
-                if (data.source !== 'pixel' && data.source !== 'pixel_auto' && data.source !== 'pixel_jio' && data.source !== 'pixel_three_month' && data.source !== 'pixel_sheerid') return;
+                if (data.source !== 'pixel' && data.source !== 'pixel_auto' && data.source !== 'pixel_jio' && data.source !== 'pixel_g3m' && data.source !== 'pixel_three_month' && data.source !== 'pixel_sheerid') return;
 
                 setPixelJobs(prev => {
                     const jobId = data.vid || '';
@@ -2395,6 +2395,7 @@ function PixelApiTab() {
                                             three_month: '3-Month',
                                             '3-Month': '3-Month',
                                             xiaomi_3m: 'Xiaomi 三个月',
+                                            g3m: 'G3M 三个月',
                                             sheerid: 'SheerID 认证',
                                         };
                                         const title = labelMap[k] || q.mode_name || q.name || k;
@@ -2540,6 +2541,7 @@ function PixelApiTab() {
                                                         pixel_auto: { label: 'UPixel Auto', bg: 'rgba(234,88,12,0.12)', color: '#ea580c' },
                                                         pixel_jio: { label: '极速订阅', bg: 'rgba(139,92,246,0.12)', color: '#8b5cf6' },
                                                         pixel_three_month: { label: '3-Month 订阅', bg: 'rgba(14,165,233,0.12)', color: '#0284c7' },
+                                                        pixel_g3m: { label: 'G3M 订阅', bg: 'rgba(14,165,233,0.12)', color: '#7c3aed' },
                                                         pixel_sheerid: { label: 'SheerID 认证', bg: 'rgba(16,185,129,0.12)', color: '#059669' },
                                                     };
                                                     const s = srcMap[job.source] || srcMap.pixel;
@@ -5060,6 +5062,7 @@ export default function Admin() {
                                                             pixel_auto: { bg: '#ea580c', label: 'UPixel Auto' },
                                                             pixel_jio: { bg: '#8b5cf6', label: '极速订阅' },
                                                             pixel_three_month: { bg: '#0284c7', label: '3-Month 订阅' },
+                                                            pixel_g3m: { bg: '#7c3aed', label: 'G3M 订阅' },
                                                             pixel_sheerid: { bg: '#0d9488', label: 'SheerID' },
                                                             kpixel: { bg: '#7c5cfc', label: 'KPixel' },
                                                             vpixel: { bg: '#0891b2', label: 'VPixel' },
@@ -5814,7 +5817,7 @@ export default function Admin() {
                                             {userHistory.map(item => {
                                                 const isPass = item.status === 'pass';
                                                 const isFailed = item.status === 'failed';
-                                                const badgeBg = (item.via === 'gpt' || item.type === 'gpt') ? '#d97706' : (item.via === 'kpixel' ? '#7c5cfc' : item.via === 'vpixel' ? '#0891b2' : item.via === 'ypixel' ? '#d97706' : item.via === 'pixel_three_month' ? '#0284c7' : item.via === 'pixel_sheerid' ? '#0d9488' : item.via === 'pixel_jio' ? '#8b5cf6' : item.via === 'pixel_auto' ? '#ea580c' : '#059669');
+                                                const badgeBg = (item.via === 'gpt' || item.type === 'gpt') ? '#d97706' : (item.via === 'kpixel' ? '#7c5cfc' : item.via === 'vpixel' ? '#0891b2' : item.via === 'ypixel' ? '#d97706' : item.via === 'pixel_g3m' ? '#7c3aed' : item.via === 'pixel_three_month' ? '#0284c7' : item.via === 'pixel_sheerid' ? '#0d9488' : item.via === 'pixel_jio' ? '#8b5cf6' : item.via === 'pixel_auto' ? '#ea580c' : '#059669');
                                                 return (
                                                     <div key={item.id} style={{
                                                         border: '1px solid var(--border-primary)',
@@ -6351,6 +6354,7 @@ export default function Admin() {
                                     { key: 'gemini_advanced', label: '⚡ Gemini 高级验证', desc: '控制 Gemini 高级验证（2 积分）' },
                                     { key: 'gemini_jio', label: 'Gemini 极速订阅', desc: '控制 Gemini 极速订阅（2 积分）' },
                                     { key: 'gemini_three_month', label: 'Xiaomi 3-Month 订阅', desc: '控制 Xiaomi 三个月订阅（2.5 积分，xiaomi_3m）' },
+                                    { key: 'gemini_g3m', label: 'G3M 3-Month 订阅', desc: '控制 G3M 三个月订阅（3.5 积分，g3m）' },
                                     { key: 'gemini_sheerid', label: '🎓 Gemini SheerID 认证', desc: '控制 Gemini SheerID 教师/学生认证通道（默认 3 积分）' },
                                     { key: 'gpt_plus', label: '🤖 ChatGPT Plus 充值', desc: '控制 GPT Plus 月度充值（3 积分）' },
                                     { key: 'gpt_team', label: '👥 ChatGPT Team 邀请', desc: '控制 GPT Team 邀请功能（0.6 积分）' },

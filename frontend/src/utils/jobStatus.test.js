@@ -28,3 +28,11 @@ test('other providers cannot use the Pixel cancellation endpoint', () => {
     }
     assert.equal(canCancelPixelJob({ ...task, upstreamStatus: 'queued', jobId: '' }), false);
 });
+
+test('G3M accepts cancellation requests before execution even while reporting running', () => {
+    const job = { ...task, source: 'pixel_g3m', upstreamStatus: 'running', queuePosition: -1 };
+    assert.equal(canCancelPixelJob(job), true);
+    assert.equal(canCancelPixelJob({ ...job, stage: 1 }), false);
+    assert.equal(canCancelPixelJob({ ...job, status: 'failed' }), false);
+    assert.equal(canCancelPixelJob({ ...job, upstreamStatus: 'queued' }), true);
+});

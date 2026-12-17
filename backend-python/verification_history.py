@@ -359,7 +359,7 @@ def get_history_by_user(user_id: int, limit: int = 50) -> List[Dict]:
     ]
 
 
-def get_successful_history_by_email(email: str, user_id: int = 0) -> Dict:
+def get_successful_history_by_email(email: str, user_id: int = 0, *, is_g3m: bool = False) -> Dict:
     """Check if ANY user has already successfully verified this email (global dedup).
     
     Same email is only charged once across all users. If any user has a 'pass'
@@ -371,8 +371,9 @@ def get_successful_history_by_email(email: str, user_id: int = 0) -> Dict:
     conn = database.get_connection()
     cursor = conn.execute(
         "SELECT id, status, verification_id, message, cdk, timestamp, via, email "
-        "FROM verification_history WHERE email = ? AND status = 'pass' ORDER BY rowid DESC LIMIT 1",
-        (email,)
+        "FROM verification_history WHERE email = ? AND status = 'pass' "
+        "AND (COALESCE(via, '') = 'pixel_g3m') = ? ORDER BY rowid DESC LIMIT 1",
+        (email, is_g3m)
     )
     row = cursor.fetchone()
     if row:
@@ -389,15 +390,16 @@ def get_successful_history_by_email(email: str, user_id: int = 0) -> Dict:
     return {}
 
 
-def get_processing_history_by_email(email: str) -> Dict:
+def get_processing_history_by_email(email: str, *, is_g3m: bool = False) -> Dict:
     """Check if ANY task for this email is currently in 'processing' status."""
     if not email:
         return {}
     conn = database.get_connection()
     cursor = conn.execute(
         "SELECT id, status, verification_id, message, cdk, timestamp, via, email "
-        "FROM verification_history WHERE email = ? AND status = 'processing' ORDER BY rowid DESC LIMIT 1",
-        (email,)
+        "FROM verification_history WHERE email = ? AND status = 'processing' "
+        "AND (COALESCE(via, '') = 'pixel_g3m') = ? ORDER BY rowid DESC LIMIT 1",
+        (email, is_g3m)
     )
     row = cursor.fetchone()
     if row:
@@ -592,7 +594,10 @@ def transition_task_status(
             # 如果因为幽灵对账单导致 cost 丢失为 0，我们可以智能推断它本该有的金额
             if (not cost or cost <= 0) and via:
                 via_text = str(via).lower()
-                if any(key in via_text for key in ("auto", "jio", "kpixel", "vpixel", "pro_submit", "three_month", "3month")):
+                if via_text == "pixel_g3m":
+                    import config_manager
+                    cost = float(config_manager.get_config().get("pixelApi", {}).get("g3mCost", 3.5))
+                elif any(key in via_text for key in ("auto", "jio", "kpixel", "vpixel", "pro_submit", "three_month", "3month")):
                     cost = 2.0
                 elif "pixel" in via_text:
                     cost = 1.0

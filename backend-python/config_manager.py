@@ -329,6 +329,7 @@ DEFAULT_CONFIG = {
         "gemini_advanced": False,
         "gemini_jio": False,
         "gemini_three_month": False,
+        "gemini_g3m": False,
         "gemini_sheerid": False,
         "upixel": False,
         "upixel_normal": False,
@@ -374,6 +375,7 @@ DEFAULT_CONFIG = {
         "autoCost": 2.0,
         "jioCost": 2.0,
         "threeMonthCost": 2.5,
+        "g3mCost": 3.5,
         "sheeridCost": 3.0
     },
     

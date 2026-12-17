@@ -18,7 +18,9 @@ def load_cancel_endpoint(namespace):
     tree = ast.parse(source.read_text())
     node = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == 'pixel_cancel_job')
     node.decorator_list = []
-    exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), namespace)
+    helpers = [n for n in tree.body if getattr(n, 'name', '') == '_is_three_month_mode'
+               or (isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', '') == 'THREE_MONTH_MODE_ALIASES')]
+    exec(compile(ast.Module(body=helpers + [node], type_ignores=[]), str(source), 'exec'), namespace)
     return namespace['pixel_cancel_job']
 
 
@@ -43,6 +45,13 @@ class PixelCancelTests(unittest.IsolatedAsyncioTestCase):
             'broadcast_verify_event': Mock(),
         }
         self.cancel = load_cancel_endpoint(self.ns)
+
+    async def test_g3m_running_rejection_preserves_credits(self):
+        self.ns['_pixel_job_context']['job1']['mode'] = 'g3m'
+        self.client.post.return_value = httpx.Response(400, json={'code': 'task_running'})
+        with self.assertRaises(HTTPException):
+            await self.cancel('job1', 'Bearer token')
+        self.assert_unchanged()
 
     def assert_unchanged(self):
         self.ns['_finalize_user_failure'].assert_not_called()

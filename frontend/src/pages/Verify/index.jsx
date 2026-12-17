@@ -28,6 +28,8 @@ const normalizeGmailEmail = (email) => {
     return `${localPart.replace(/\./g, '')}@${domain}`;
 };
 
+const pixelPollMs = source => source === 'pixel_g3m' ? 10000 : source === 'pixel_three_month' ? 5000 : 3000;
+
 export default function Verify() {
     const { user, getToken, refreshUser } = useAuth();
     const navigate = useNavigate();
@@ -42,6 +44,7 @@ export default function Verify() {
                     if (s?.upixel?.advancedAvailable !== false && s?.kpixel?.available !== false) return 'pro';
                     if (s?.upixel?.jioAvailable !== false) return 'jio';
                     if (s?.upixel?.threeMonthAvailable !== false) return 'threeMonth';
+                    if (s?.upixel?.g3mAvailable !== false) return 'g3m';
                     if (s?.upixel?.sheeridAvailable !== false) return 'sheerid';
                 }
             }
@@ -128,8 +131,10 @@ export default function Verify() {
     });
 
     const threeMonthCost = serviceStatus?.upixel?.threeMonthCost ?? 2.5;
+    const g3mCost = serviceStatus?.upixel?.g3mCost ?? 3.5;
     const tierCost = verifyTier === 'sheerid'
         ? (serviceStatus?.upixel?.sheeridCost || 3)
+        : verifyTier === 'g3m' ? g3mCost
         : verifyTier === 'threeMonth'
             ? threeMonthCost
             : 2;
@@ -138,6 +143,7 @@ export default function Verify() {
     const isProHidden = !!(serviceStatus?.upixel?.advancedHidden || serviceStatus?.hidden?.gemini_advanced || serviceStatus?.manual?.gemini_advanced === 'hidden');
     const isJioHidden = !!(serviceStatus?.upixel?.jioHidden || serviceStatus?.hidden?.gemini_jio || serviceStatus?.manual?.gemini_jio === 'hidden');
     const isThreeMonthHidden = !!(serviceStatus?.upixel?.threeMonthHidden || serviceStatus?.hidden?.gemini_three_month || serviceStatus?.manual?.gemini_three_month === 'hidden');
+    const isG3mHidden = !!(serviceStatus?.upixel?.g3mHidden || serviceStatus?.hidden?.gemini_g3m || serviceStatus?.manual?.gemini_g3m === 'hidden');
     const isSheerIdHidden = !!(serviceStatus?.upixel?.sheeridHidden || serviceStatus?.hidden?.gemini_sheerid || serviceStatus?.manual?.gemini_sheerid === 'hidden');
     const isGptHidden = !!(serviceStatus?.gpt?.hidden || serviceStatus?.hidden?.gpt_plus || serviceStatus?.manual?.gpt_plus === 'hidden');
     const isGptTeamHidden = !!(serviceStatus?.gpt_team?.hidden || serviceStatus?.hidden?.gpt_team || serviceStatus?.manual?.gpt_team === 'hidden');
@@ -146,21 +152,24 @@ export default function Verify() {
     const isProInMaint = !isProHidden && (serviceStatus?.upixel?.advancedAvailable === false || serviceStatus?.kpixel?.available === false);
     const isJioInMaint = !isJioHidden && serviceStatus?.upixel?.jioAvailable === false;
     const isThreeMonthInMaint = !isThreeMonthHidden && serviceStatus?.upixel?.threeMonthAvailable === false;
+    const isG3mInMaint = !isG3mHidden && serviceStatus?.upixel?.g3mAvailable === false;
     const isSheerIdInMaint = !isSheerIdHidden && serviceStatus?.upixel?.sheeridAvailable === false;
     const isCurrentTierInMaint = (verifyTier === 'standard' && isStandardInMaint) ||
                                 (verifyTier === 'pro' && isProInMaint) ||
                                 (verifyTier === 'jio' && isJioInMaint) ||
                                 (verifyTier === 'threeMonth' && isThreeMonthInMaint) ||
+                                (verifyTier === 'g3m' && isG3mInMaint) ||
                                 (verifyTier === 'sheerid' && isSheerIdInMaint);
     const isCurrentTierHidden = (verifyTier === 'standard' && isStdHidden) ||
                                 (verifyTier === 'pro' && isProHidden) ||
                                 (verifyTier === 'jio' && isJioHidden) ||
                                 (verifyTier === 'threeMonth' && isThreeMonthHidden) ||
+                                (verifyTier === 'g3m' && isG3mHidden) ||
                                 (verifyTier === 'sheerid' && isSheerIdHidden);
 
     // Tutorial visibility: only show tutorials for non-delisted (normal or maintenance) services
     const hasVisibleSheerId = !isSheerIdHidden;
-    const hasVisibleThreeMonth = !isThreeMonthHidden;
+    const hasVisibleThreeMonth = !isThreeMonthHidden || !isG3mHidden;
     const hasVisiblePixelGroup = !isStdHidden || !isProHidden || !isJioHidden;
     const availableTutorialModes = [
         ...(hasVisibleSheerId ? ['sheerid'] : []),
@@ -219,6 +228,7 @@ export default function Verify() {
                     }
                     const currentSnap = stageSnapshotRef.current[r.id];
                     const isJio = r.tier === 'jio' || r.via === 'pixel_jio' || r.source === 'pixel_jio' ||
+                                  r.tier === 'g3m' || r.via === 'pixel_g3m' || r.source === 'pixel_g3m' ||
                                   r.tier === 'threeMonth' || r.via === 'pixel_three_month' || r.source === 'pixel_three_month';
 
                     if (isJio) {
@@ -346,7 +356,7 @@ export default function Verify() {
 
     // Sync tutorial mode with currently selected tier when user switches tier
     useEffect(() => {
-        if (verifyTier === 'threeMonth' && hasVisibleThreeMonth) {
+        if (['threeMonth', 'g3m'].includes(verifyTier) && hasVisibleThreeMonth) {
             setGeminiTutorialMode('threeMonth');
         } else if (verifyTier === 'sheerid' && hasVisibleSheerId) {
             setGeminiTutorialMode('sheerid');
@@ -383,12 +393,14 @@ export default function Verify() {
         const proHidden = !!(serviceStatus?.upixel?.advancedHidden || serviceStatus?.hidden?.gemini_advanced || serviceStatus?.manual?.gemini_advanced === 'hidden');
         const jioHidden = !!(serviceStatus?.upixel?.jioHidden || serviceStatus?.hidden?.gemini_jio || serviceStatus?.manual?.gemini_jio === 'hidden');
         const tmHidden = !!(serviceStatus?.upixel?.threeMonthHidden || serviceStatus?.hidden?.gemini_three_month || serviceStatus?.manual?.gemini_three_month === 'hidden');
+        const g3mHidden = !!(serviceStatus?.upixel?.g3mHidden || serviceStatus?.hidden?.gemini_g3m || serviceStatus?.manual?.gemini_g3m === 'hidden');
         const sheeridHidden = !!(serviceStatus?.upixel?.sheeridHidden || serviceStatus?.hidden?.gemini_sheerid || serviceStatus?.manual?.gemini_sheerid === 'hidden');
 
         const stdAvail = !stdHidden && serviceStatus?.upixel?.standardAvailable !== false;
         const proAvail = !proHidden && serviceStatus?.upixel?.advancedAvailable !== false && serviceStatus?.kpixel?.available !== false;
         const jioAvail = !jioHidden && serviceStatus?.upixel?.jioAvailable !== false;
         const tmAvail = !tmHidden && serviceStatus?.upixel?.threeMonthAvailable !== false;
+        const g3mAvail = !g3mHidden && serviceStatus?.upixel?.g3mAvailable !== false;
         const sheeridAvail = !sheeridHidden && serviceStatus?.upixel?.sheeridAvailable !== false;
 
         const currentInvalid = 
@@ -396,6 +408,7 @@ export default function Verify() {
             (verifyTier === 'pro' && (proHidden || !proAvail)) ||
             (verifyTier === 'jio' && (jioHidden || !jioAvail)) ||
             (verifyTier === 'threeMonth' && (tmHidden || !tmAvail)) ||
+            (verifyTier === 'g3m' && (g3mHidden || !g3mAvail)) ||
             (verifyTier === 'sheerid' && (sheeridHidden || !sheeridAvail));
 
         if (currentInvalid) {
@@ -404,12 +417,14 @@ export default function Verify() {
             else if (proAvail) setVerifyTier('pro');
             else if (jioAvail) setVerifyTier('jio');
             else if (tmAvail) setVerifyTier('threeMonth');
+            else if (g3mAvail) setVerifyTier('g3m');
             else if (sheeridAvail) setVerifyTier('sheerid');
             // Second priority: visible (even if in maintenance, as long as not hidden)
             else if (!stdHidden) setVerifyTier('standard');
             else if (!proHidden) setVerifyTier('pro');
             else if (!jioHidden) setVerifyTier('jio');
             else if (!tmHidden) setVerifyTier('threeMonth');
+            else if (!g3mHidden) setVerifyTier('g3m');
             else if (!sheeridHidden) setVerifyTier('sheerid');
         }
     }, [serviceStatus, verifyTier]);
@@ -513,7 +528,7 @@ export default function Verify() {
             // Email regex for validation
             const emailRe = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
             // Strict Base32 2FA secret: A-Z, 2-7 only, 16-64 chars
-            const totpRe = /^[A-Za-z2-7]{16,64}$/;
+            const totpRe = verifyTier === 'g3m' ? /^[A-Za-z2-7]{16,}=*$/ : /^[A-Za-z2-7]{16,64}$/;
 
             let email = '';
             let password = '';
@@ -563,8 +578,9 @@ export default function Verify() {
                     }
 
                     // If it matches 2FA pattern (strict Base32, >=16 chars) → 2FA secret
-                    if (!totp_secret && totpRe.test(part)) {
-                        totp_secret = part.toUpperCase();
+                    const key = verifyTier === 'g3m' ? part.replace(/\s+/g, '') : part;
+                    if (!totp_secret && totpRe.test(key)) {
+                        totp_secret = key.toUpperCase();
                         continue;
                     }
 
@@ -575,7 +591,7 @@ export default function Verify() {
                     }
                 }
             }
-            if (!totp_secret && backupCodes.length >= 3) {
+            if (!totp_secret && backupCodes.length >= (verifyTier === 'g3m' ? 2 : 3)) {
                 totp_secret = backupCodes.join(',');
             }
 
@@ -623,7 +639,7 @@ export default function Verify() {
         const text = (raw || '').trim();
         if (!text) return '';
         const tokens = text.split(/[\s,，;；]+/).filter(Boolean);
-        if (tokens.length >= 3 && tokens.every(tok => /^\d{8}$/.test(tok))) {
+        if (tokens.length >= (verifyTier === 'g3m' ? 2 : 3) && tokens.every(tok => /^\d{8}$/.test(tok))) {
             return tokens.join(',');
         }
         return text.replace(/\s+/g, '');
@@ -645,11 +661,12 @@ export default function Verify() {
             };
         }
 
-        if (verifyTier === 'threeMonth') {
+        if (verifyTier === 'threeMonth' || verifyTier === 'g3m') {
+            const g3m = verifyTier === 'g3m';
             return {
                 apiUrl: `${API_BASE}/api/pixel/jobs`,
-                payload: { email: account.email, password: account.password, totp_secret: normalizedTotp, mode: 'xiaomi_3m' },
-                source: 'pixel_three_month',
+                payload: { email: account.email, password: account.password, totp_secret: normalizedTotp, mode: g3m ? 'g3m' : 'xiaomi_3m' },
+                source: g3m ? 'pixel_g3m' : 'pixel_three_month',
                 totalStages: 6,
             };
         }
@@ -740,7 +757,7 @@ export default function Verify() {
                         fetchHistory();
                         fetchUserHistory('pixel');
                         return;
-                    } else if (detail.code === 'already_queued') {
+                    } else if (detail.code === 'already_queued' || (detail.code === 'g3m_result_unconfirmed' && detail.job_id)) {
                         const msg = detail.message || t('submitted');
                         const jobId = detail.job_id || '';
                         setResults(prev => prev.map(r =>
@@ -763,7 +780,7 @@ export default function Verify() {
                                         : `${API_BASE}/api/kpixel/jobs/${jobId}/status`;
                                 pollKPixelJob(jobId, resultId, statusUrl);
                             } else {
-                                pollJob(jobId, resultId);
+                                pollJob(jobId, resultId, pixelPollMs(jobSourceDefault));
                             }
                         }
                         return;
@@ -832,7 +849,7 @@ export default function Verify() {
                         : `${API_BASE}/api/kpixel/jobs/${jobId}/status`;
                 pollKPixelJob(jobId, resultId, statusUrl);
             } else {
-                pollJob(jobId, resultId, jobSource === 'pixel_three_month' ? 5000 : 3000);
+                pollJob(jobId, resultId, pixelPollMs(jobSource));
             }
 
         } catch (e) {
@@ -973,13 +990,13 @@ export default function Verify() {
                 if (status === 'success') {
                     clearInterval(intervalId);
                     delete pollingRefs.current[resultId];
-                    await confirmRemoteSuccess('pixel', jobId);
+                    if (data.mode !== 'g3m') await confirmRemoteSuccess('pixel', jobId);
                     const url = data.url || '';
                     setResults(prev => prev.map(r =>
                         r.id === resultId ? {
                             ...r,
                             status: 'success',
-                            message: r.tier === 'sheerid' ? (data.result_msg || '✅ SheerID 认证成功') : (r.tier === 'threeMonth' ? (data.result_msg || '✅ 3-Month 订阅成功') : (r.tier === 'jio' ? (data.result_msg || '✅ 激活成功') : (r.tier === 'pro' ? t('subscribeSuccess') : t('fetchSuccess')))),
+                            message: r.tier === 'sheerid' ? (data.result_msg || '✅ SheerID 认证成功') : (['threeMonth', 'g3m'].includes(r.tier) || r.source === 'pixel_g3m' ? (data.result_msg || '✅ 3-Month 订阅成功') : (r.tier === 'jio' ? (data.result_msg || '✅ 激活成功') : (r.tier === 'pro' ? t('subscribeSuccess') : t('fetchSuccess')))),
                             url,
                             stage,
                             totalStages,
@@ -1203,7 +1220,7 @@ export default function Verify() {
 
                 for (const item of restored) {
                     if (item.source === 'pixel' || item.source.startsWith('pixel_')) {
-                        pollJob(item.jobId, item.id);
+                        pollJob(item.jobId, item.id, pixelPollMs(item.source));
                     }
                 }
 
@@ -1339,6 +1356,16 @@ export default function Verify() {
             }
         }
 
+        if (verifyTier === 'g3m' && accounts.some(account => {
+            const secret = normalize2faSecret(account.totp_secret).toUpperCase();
+            const codes = secret.split(',');
+            const validCodes = codes.length === 2 && codes[0] !== codes[1] && codes.every(code => /^\d{8}$/.test(code));
+            return !validCodes && (!/^[A-Z2-7]{16,}=*$/.test(secret) || /^\d+=*$/.test(secret));
+        })) {
+            if (submitMode === 'single') setTotpError(t('g3mHint'));
+            else alert(t('g3mHint'));
+            return;
+        }
         setVerifyStatus('processing');
 
         const jobPlans = accounts.map(acc => buildJobPlan(acc));
@@ -1701,6 +1728,15 @@ export default function Verify() {
                                             <span className="credits-price-val">-{threeMonthCost} {t('credits')}</span>
                                         </div>
                                     )}
+                                    {!isG3mHidden && (
+                                        <div className="credits-price-item">
+                                            <div className="credits-price-service">
+                                                <span className="credits-dot three-month"></span>
+                                                {t('tierG3mTab')}
+                                            </div>
+                                            <span className="credits-price-val">-{g3mCost} {t('credits')}</span>
+                                        </div>
+                                    )}
                                     {!isSheerIdHidden && (
                                         <div className="credits-price-item">
                                             <div className="credits-price-service">
@@ -1907,7 +1943,7 @@ export default function Verify() {
                                             <ul className="guide-checklist sheerid-checklist">
                                                 <li>
                                                     <span className="check-icon step-badge">1</span>
-                                                    <span>{t('threeMonthStep1')}</span>
+                                                    <span>{verifyTier === 'g3m' ? t('g3mHint') : t('threeMonthStep1')}</span>
                                                 </li>
                                                 <li>
                                                     <span className="check-icon step-badge">2</span>
@@ -2056,6 +2092,12 @@ export default function Verify() {
                                                         <span dangerouslySetInnerHTML={{ __html: t('tierThreeMonthDesc') }} />
                                                     </div>
                                                 )}
+                                                {!isG3mHidden && (
+                                                    <div className="tier-item">
+                                                        <span className="tier-badge three-month">{t('tierG3m')}</span>
+                                                        <span dangerouslySetInnerHTML={{ __html: t('tierG3mDesc') }} />
+                                                    </div>
+                                                )}
                                             </div>
                                         </div>
                                     )}
@@ -2103,7 +2145,7 @@ export default function Verify() {
                                 <div className="panel-header">
                                     <div className="panel-title">
                                         <span className="panel-icon">📡</span>
-                                        <span>{verifyTier === 'sheerid' ? t('panelTitleSheerId') : (verifyTier === 'threeMonth' ? t('panelTitleThreeMonth') : (verifyTier === 'jio' ? t('panelTitleJio') : (verifyTier === 'pro' ? t('panelTitlePro') : t('panelTitleStandard'))))}</span>
+                                        <span>{verifyTier === 'g3m' ? t('tierG3mTab') : verifyTier === 'sheerid' ? t('panelTitleSheerId') : (verifyTier === 'threeMonth' ? t('panelTitleThreeMonth') : (verifyTier === 'jio' ? t('panelTitleJio') : (verifyTier === 'pro' ? t('panelTitlePro') : t('panelTitleStandard'))))}</span>
                                     </div>
                                 </div>
 
@@ -2170,6 +2212,22 @@ export default function Verify() {
                                                 <span className="tier-cost">{threeMonthCost} {t('credits')}</span>
                                                 <span className="tier-tab-title">{t('tierThreeMonthTab')}</span>
                                                 {serviceStatus?.upixel?.threeMonthAvailable === false && (
+                                                    <span className="tier-maint-badge">{t('underMaintenance') || '维护中'}</span>
+                                                )}
+                                            </button>
+                                        )}
+                                        {!isG3mHidden && (
+                                            <button
+                                                className={`tier-tab tier-tab-three-month ${verifyTier === 'g3m' ? 'active' : ''} ${serviceStatus?.upixel?.g3mAvailable === false ? 'is-maint' : ''}`}
+                                                onClick={() => {
+                                                    const g3mAvail = serviceStatus?.upixel?.g3mAvailable !== false;
+                                                    if (g3mAvail) setVerifyTier('g3m');
+                                                }}
+                                                disabled={serviceStatus?.upixel?.g3mAvailable === false}
+                                            >
+                                                <span className="tier-cost">{g3mCost} {t('credits')}</span>
+                                                <span className="tier-tab-title">{t('tierG3mTab')}</span>
+                                                {serviceStatus?.upixel?.g3mAvailable === false && (
                                                     <span className="tier-maint-badge">{t('underMaintenance') || '维护中'}</span>
                                                 )}
                                             </button>
@@ -2308,7 +2366,7 @@ export default function Verify() {
                                                     </div>
                                                     <div className="pixel-input-group">
                                                         <label className="pixel-input-label">
-                                                            <span className="label-icon">🔑</span> {t('totpLabel')}
+                                                            <span className="label-icon">🔑</span> {verifyTier === 'g3m' ? t('g3mHint') : t('totpLabel')}
                                                         </label>
                                                         <input
                                                             type="text"

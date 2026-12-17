@@ -10,6 +10,7 @@ Features:
 """
 
 import os
+import g3m
 import json
 import asyncio
 import re
@@ -559,7 +560,7 @@ def broadcast_verify_event(event: dict):
                 _source = event.get("source", "")
                 _COST_BY_SOURCE = {
                     "pixel": 2.0, "pixel_auto": 2.0, "pixel_jio": 2.0,
-                    "pixel_three_month": 2.5, "pixel_sheerid": 3.0,
+                    "pixel_three_month": 2.5, "pixel_g3m": g3m.DEFAULT_COST, "pixel_sheerid": 3.0,
                     "kpixel": 2.0, "vpixel": 2.0, "ypixel": 1.0,
                     "pro_submit": 2.0,
                     "gpt": 1.5,
@@ -6131,7 +6132,7 @@ async def get_admin_today_tasks(authorization: Optional[str] = Header(None)):
     cursor = conn.execute(
         "SELECT id, status, verification_id, message, cdk, timestamp, via, email, cost, is_refunded "
         "FROM verification_history "
-        "WHERE timestamp >= ? AND via IN ('pixel', 'pixel_auto', 'pixel_jio', 'pixel_three_month', 'pixel_sheerid', 'kpixel', 'vpixel', 'ypixel', 'gpt') "
+        "WHERE timestamp >= ? AND via IN ('pixel', 'pixel_auto', 'pixel_jio', 'pixel_three_month', 'pixel_g3m', 'pixel_sheerid', 'kpixel', 'vpixel', 'ypixel', 'gpt') "
         "ORDER BY rowid DESC LIMIT 500",
         (today_start,)
     )
@@ -6283,7 +6284,7 @@ async def _fetch_upstream_result_url(vid: str, via: str) -> str:
         via_lower = (via or "").lower()
         
         # UPixel: GET {baseUrl}/api/jobs/{job_id}  →  response.url
-        if via_lower in ("pixel", "pixel_auto", "pixel_jio", "pixel_three_month", "pixel_sheerid", "pixel_api"):
+        if via_lower in ("pixel", "pixel_auto", "pixel_jio", "pixel_three_month", "pixel_g3m", "pixel_sheerid", "pixel_api"):
             pixel_cfg = _get_pixel_config()
             if not pixel_cfg.get("apiKey"):
                 return ""
@@ -6444,6 +6445,8 @@ async def override_verification_status(record_id: str, request: ManualOverrideRe
                     cost = 2.0
                 elif via == "pixel_sheerid":
                     cost = 3.0
+                elif via == "pixel_g3m":
+                    cost = g3m.DEFAULT_COST
                 elif via == "pixel_three_month":
                     cost = 2.5
                 elif via in ("pixel_auto", "pixel_jio"):
@@ -6660,6 +6663,8 @@ async def override_verification_by_vid(request: VidOverrideRequest):
                     cost = 2.0
                 elif via == "pixel_sheerid":
                     cost = 3.0
+                elif via == "pixel_g3m":
+                    cost = g3m.DEFAULT_COST
                 elif via == "pixel_three_month":
                     cost = 2.5
                 elif via in ("pixel_auto", "pixel_jio"):
@@ -8617,13 +8622,13 @@ async def get_service_status(manual_only: bool = False):
         return {"manual": manual}
 
     now_ts = time.time()
+    pixel_cfg = config.get("pixelApi", {})
     cached = _service_upstream_cache.get("data")
     if cached and (now_ts - _service_upstream_cache.get("ts", 0.0)) < _SERVICE_UPSTREAM_CACHE_TTL:
         upixel_ok, upixel_reason = cached["upixel"]
         kpixel_ok, kpixel_reason = cached["kpixel"]
         vpixel_ok, vpixel_reason = cached["vpixel"]
     else:
-        pixel_cfg = config.get("pixelApi", {})
         kpixel_cfg = config.get("kpixelApi", {})
         vpixel_cfg = config.get("vpixelApi", {})
         (upixel_ok, upixel_reason), (kpixel_ok, kpixel_reason), (vpixel_ok, vpixel_reason) = await asyncio.gather(
@@ -8655,6 +8660,7 @@ async def get_service_status(manual_only: bool = False):
     pro_maint, pro_hidden = _status_flags(manual.get("gemini_advanced") or manual.get("upixel_advanced"))
     jio_maint, jio_hidden = _status_flags(manual.get("gemini_jio") or manual.get("upixel_jio"))
     three_month_maint, three_month_hidden = _status_flags(manual.get("gemini_three_month") or manual.get("upixel_three_month"))
+    g3m_maint, g3m_hidden = _status_flags(manual.get("gemini_g3m"))
     sheerid_maint, sheerid_hidden = _status_flags(manual.get("gemini_sheerid") or manual.get("upixel_sheerid"))
     gpt_maint, gpt_hidden = _status_flags(manual.get("gpt_plus"))
     gpt_team_maint, gpt_team_hidden = _status_flags(manual.get("gpt_team"))
@@ -8705,7 +8711,9 @@ async def get_service_status(manual_only: bool = False):
 
     # --- Gemini 3-Month 订阅: purely manual toggle ---
     three_month_available = not three_month_maint
+    g3m_available = not g3m_maint
     three_month_reason = ("该服务已下架" if three_month_hidden else "管理员手动维护中") if three_month_maint else ""
+    g3m_reason = ("该服务已下架" if g3m_hidden else "管理员手动维护中") if g3m_maint else ""
 
     # --- Gemini SheerID 资格核验: purely manual toggle ---
     sheerid_available = not sheerid_maint
@@ -8764,18 +8772,22 @@ async def get_service_status(manual_only: bool = False):
             "advancedAvailable": pro_available,
             "jioAvailable": jio_available,
             "threeMonthAvailable": three_month_available,
+            "g3mAvailable": g3m_available,
             "sheeridAvailable": upixel_sheerid_available,
             "standardHidden": normal_hidden,
             "advancedHidden": pro_hidden,
             "jioHidden": jio_hidden,
             "threeMonthHidden": three_month_hidden,
+            "g3mHidden": g3m_hidden,
             "sheeridHidden": sheerid_hidden,
             "normalReason": standard_reason or upixel_normal_reason,
             "advancedReason": pro_reason or upixel_advanced_reason,
             "jioReason": jio_reason or upixel_jio_reason,
             "threeMonthReason": three_month_reason or upixel_three_month_reason,
+            "g3mReason": g3m_reason,
             "sheeridReason": sheerid_reason or upixel_sheerid_reason,
             "threeMonthCost": float(pixel_cfg.get("threeMonthCost", 2.5)),
+            "g3mCost": float(pixel_cfg.get("g3mCost", g3m.DEFAULT_COST)),
             "sheeridCost": float(pixel_cfg.get("sheeridCost", 3.0)),
             "ypixelUp": ypixel_ok, "standardAvailable": standard_available,
         },
@@ -8789,6 +8801,7 @@ async def get_service_status(manual_only: bool = False):
             "gemini_advanced": pro_hidden,
             "gemini_jio": jio_hidden,
             "gemini_three_month": three_month_hidden,
+            "gemini_g3m": g3m_hidden,
             "gemini_sheerid": sheerid_hidden,
             "gpt_plus": gpt_hidden,
             "gpt_team": gpt_team_hidden,
@@ -8813,7 +8826,7 @@ async def toggle_service_maintenance(request: Request, authorization: Optional[s
     current = config_manager.get_config()
     sm = current.get("serviceMaintenance", {})
     # Only update provided fields
-    for key in ("gemini_normal", "gemini_advanced", "gemini_jio", "gemini_three_month", "gemini_sheerid", "gpt_plus", "gpt_team", "upixel", "upixel_normal", "upixel_advanced", "upixel_jio", "upixel_three_month", "upixel_sheerid", "kpixel", "vpixel", "ypixel", "gpt_sbs", "gpt_red", "gpt_vip", "gpt_aic", "gpt_nitro", "gpt_tg", "gpt_api"):
+    for key in ("gemini_normal", "gemini_advanced", "gemini_jio", "gemini_three_month", "gemini_g3m", "gemini_sheerid", "gpt_plus", "gpt_team", "upixel", "upixel_normal", "upixel_advanced", "upixel_jio", "upixel_three_month", "upixel_sheerid", "kpixel", "vpixel", "ypixel", "gpt_sbs", "gpt_red", "gpt_vip", "gpt_aic", "gpt_nitro", "gpt_tg", "gpt_api"):
         if key in data:
             val = data[key]
             if val in ("hidden", "delisted"):
@@ -9072,7 +9085,7 @@ async def _pixel_job_sweep():
             conn = database.get_connection()
             rows = conn.execute(
                 "SELECT verification_id, cdk, email, via, timestamp FROM verification_history "
-                "WHERE status = 'processing' AND via IN ('pixel', 'pixel_auto', 'pixel_jio', 'pixel_three_month', 'pixel_sheerid') "
+                "WHERE status = 'processing' AND via IN ('pixel', 'pixel_auto', 'pixel_jio', 'pixel_three_month', 'pixel_g3m', 'pixel_sheerid') "
                 "ORDER BY rowid DESC LIMIT 200"
             ).fetchall()
 
@@ -9109,6 +9122,8 @@ async def _pixel_job_sweep():
                     row_via = row["via"] or ""
                     if "sheerid" in row_via:
                         sse_source = "pixel_sheerid"
+                    elif row_via == "pixel_g3m":
+                        sse_source = "pixel_g3m"
                     elif "three_month" in row_via or "3month" in row_via or "xiaomi" in row_via:
                         sse_source = "pixel_three_month"
                     elif "jio" in row_via:
@@ -9241,6 +9256,9 @@ async def _repair_timeout_failed_tasks():
             if "sheerid" in current_via:
                 sse_source = "pixel_sheerid"
                 sweep_cost = float(pixel.get("sheeridCost", 3.0))
+            elif current_via == "pixel_g3m":
+                sse_source = "pixel_g3m"
+                sweep_cost = float(pixel.get("g3mCost", g3m.DEFAULT_COST))
             elif "three_month" in current_via or "3month" in current_via or "xiaomi" in current_via:
                 sse_source = "pixel_three_month"
                 sweep_cost = float(pixel.get("threeMonthCost", 2.5))
@@ -9309,6 +9327,7 @@ def _get_pixel_config():
     pixel = cfg.get("pixelApi", {})
     return {
         "enabled": pixel.get("enabled", False),
+        "g3mCost": pixel.get("g3mCost", g3m.DEFAULT_COST),
         "apiKey": pixel.get("apiKey", ""),
         "baseUrl": pixel.get("baseUrl", "https://iqless.icu"),
     }
@@ -9449,6 +9468,8 @@ async def _resume_pending_pixel_task(task_id: str, payload: dict):
     email = payload.get("email", "")
     if mode == "sheerid":
         sse_source = "pixel_sheerid"
+    elif mode == "g3m":
+        sse_source = "pixel_g3m"
     elif _is_three_month_mode(mode):
         sse_source = "pixel_three_month"
     elif mode == "jio":
@@ -9609,8 +9630,12 @@ def _get_pixel_failure_message(data: dict) -> str:
         return "凭证库存不足"
     if "XIAOMI_3M_UNCONFIRMED" in (error or "") or "XIAOMI_3M_UNCONFIRMED" in msg:
         return result_msg.strip() if isinstance(result_msg, str) and result_msg.strip() else "Xiaomi 三个月提交结果待确认，请稍后查询或联系客服核对，勿重复提交"
+    if "G3M_UNCONFIRMED" in (error or "") or "G3M_UNCONFIRMED" in msg:
+        return result_msg.strip() if isinstance(result_msg, str) and result_msg.strip() else "G3M 三个月提交结果待确认，请稍后查询或联系客服核对，勿重复提交"
     if "XIAOMI_3M_UNAVAILABLE" in (error or "") or "XIAOMI_3M_UNAVAILABLE" in msg:
         return result_msg.strip() if isinstance(result_msg, str) and result_msg.strip() else "Xiaomi 三个月服务暂不可用，请稍后重试"
+    if "G3M_UNAVAILABLE" in (error or "") or "G3M_UNAVAILABLE" in msg:
+        return result_msg.strip() if isinstance(result_msg, str) and result_msg.strip() else "G3M 三个月服务暂不可用，请稍后重试"
     if any(k in msg for k in ("3-Month 优惠链接库存不足", "3-Month 服务提交失败", "THREE_MONTH_FAILED")):
         return "3-Month 优惠链接库存不足" if "链接" in msg else msg
     return msg
@@ -9664,13 +9689,26 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
     if is_sheerid and _is_maint_or_hidden(val_sheerid):
         raise HTTPException(status_code=503, detail=_get_err_msg(val_sheerid, "SheerID 核验"))
 
+    is_g3m = (request.mode or "").strip().lower() in g3m.ALIASES
+    if is_g3m:
+        if not (request.password or "").strip():
+            raise HTTPException(status_code=400, detail="请输入账号密码")
+        request.mode = "g3m"
+        flag = _pixel_maint.get("gemini_g3m")
+        if _is_maint_or_hidden(flag):
+            raise HTTPException(status_code=503, detail=_get_err_msg(flag, "G3M 三个月订阅"))
     is_3m = _is_three_month_mode(request.mode)
     val_3m = _pixel_maint.get("gemini_three_month") or _pixel_maint.get("upixel_three_month")
     if is_3m and _is_maint_or_hidden(val_3m):
         raise HTTPException(status_code=503, detail=_get_err_msg(val_3m, "Xiaomi 3-Month 订阅"))
 
     normalized_totp_secret = _normalize_pixel_2fa(request.totp_secret or request.twofa or "")
-    if is_3m:
+    if is_g3m:
+        try:
+            normalized_totp_secret = g3m.normalize_secret(request.totp_secret or request.twofa or "")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    elif is_3m:
         if not normalized_totp_secret:
             raise HTTPException(status_code=400, detail="Xiaomi 三个月模式必须提供 2FA 密钥")
         if re.fullmatch(r"\d{6}", normalized_totp_secret):
@@ -9691,7 +9729,7 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
         raise HTTPException(status_code=503, detail=_get_err_msg(val_adv, "UPixel 高级验证"))
 
     val_norm = _pixel_maint.get("gemini_normal") or _pixel_maint.get("upixel_normal")
-    if not is_sheerid and not is_3m and request.mode not in ("auto", "jio") and _is_maint_or_hidden(val_norm):
+    if not is_sheerid and not is_3m and not is_g3m and request.mode not in ("auto", "jio") and _is_maint_or_hidden(val_norm):
         raise HTTPException(status_code=503, detail=_get_err_msg(val_norm, "Pixel验证"))
 
     pixel_cfg = _get_pixel_config()
@@ -9720,6 +9758,9 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
     if is_sheerid:
         cost = float(pixel_cfg.get("sheeridCost", 3.0))
         sse_source = "pixel_sheerid"
+    elif is_g3m:
+        cost = float(pixel_cfg.get("g3mCost", g3m.DEFAULT_COST))
+        sse_source = "pixel_g3m"
     elif is_3m:
         cost = float(pixel_cfg.get("threeMonthCost", 2.5))
         sse_source = "pixel_three_month"
@@ -9784,7 +9825,7 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
                 "estimated_wait_seconds": 60,
             }
     else:
-        existing_success = verification_history.get_successful_history_by_email(request.email, user_id)
+        existing_success = verification_history.get_successful_history_by_email(request.email, user_id, is_g3m=is_g3m)
         if existing_success:
             job_id = existing_success.get("verificationId") or existing_success.get("id") or ("auto-" + str(uuid.uuid4())[:8])
             event_meta = _build_verify_event_meta(sse_source, request.email, user_id, "pixel_api")
@@ -9811,7 +9852,7 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
             }
 
         # Intercept duplicate active submissions for the same email
-        existing_processing = verification_history.get_processing_history_by_email(request.email)
+        existing_processing = verification_history.get_processing_history_by_email(request.email, is_g3m=is_g3m)
         if existing_processing:
             job_id = existing_processing.get("verificationId") or existing_processing.get("id")
             logging.info(f"[Pixel] Intercepted duplicate active submission for {request.email}, attaching to existing job {job_id}")
@@ -9868,14 +9909,19 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
             effective_mode = "xiaomi_3m" if is_3m else request.mode
             upstream_submit_status = data.get("status", "queued")
             if upstream_submit_status == "failed":
+                failure_id = job_id or f"fail-{uuid.uuid4().hex[:8]}"
                 display_msg = _get_pixel_failure_message(data)
                 _upsert_user_verification_result(
-                    job_id or f"fail-{uuid.uuid4().hex[:8]}", user_id, "processing",
+                    failure_id, user_id, "processing",
                     "任务提交失败，准备退款",
                     via=sse_source, email=request.email
                 )
+                conn = database.get_connection()
+                conn.execute("UPDATE verification_history SET cost = ? WHERE verification_id = ? AND cdk = ?",
+                             (cost, failure_id, _user_cdk_tag(user_id)))
+                conn.commit()
                 _finalize_user_failure(
-                    job_id or f"fail-{uuid.uuid4().hex[:8]}", user_id,
+                    failure_id, user_id,
                     f"失败: {display_msg}", via=sse_source, refund_cost=cost, email=request.email
                 )
                 return {
@@ -9932,8 +9978,8 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
                 "queue_position": data.get("queue_position", -1),
                 "estimated_wait_seconds": data.get("estimated_wait_seconds", 0),
             }
-            if is_3m:
-                resp_result["mode"] = "xiaomi_3m"
+            if is_g3m or is_3m:
+                resp_result["mode"] = effective_mode
             if is_sheerid:
                 resp_result["mode"] = "sheerid"
                 resp_result["verification_id"] = extracted_vid or data.get("verification_id", "")
@@ -9948,6 +9994,8 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
             if resp.status_code == 409:
                 try:
                     err409 = resp.json()
+                    if isinstance(err409.get("detail"), dict):
+                        err409 = err409["detail"]
                     code409 = err409.get("code", "")
 
                     if code409 == "already_processed":
@@ -10016,10 +10064,12 @@ async def pixel_submit_job(request: PixelJobRequest, authorization: Optional[str
                             resp_409["verification_id"] = extracted_vid
                         return resp_409
 
-                    elif code409 in ("xiaomi_3m_result_unconfirmed", "sheerid_result_unconfirmed", "task_conflict"):
+                    elif code409 in ("g3m_result_unconfirmed", "xiaomi_3m_result_unconfirmed", "sheerid_result_unconfirmed", "task_conflict"):
                         # Unconfirmed or conflicted upstream task — refund this duplicate pre-deduction and forward exact code/message
                         _refund_user_credits(user_id, cost, request.email, via="pixel_submit")
                         default_unconfirmed_msg = (
+                            "已有 G3M 三个月任务的结果尚未确认，请勿重复提交"
+                            if code409 == "g3m_result_unconfirmed" else
                             "已有 Xiaomi 三个月任务的结果尚未确认，请勿重复提交"
                             if code409 == "xiaomi_3m_result_unconfirmed"
                             else ("已有 SheerID 任务的结果尚未确认，请保留 job_id 联系客服核对" if code409 == "sheerid_result_unconfirmed" else "无法提交该任务，请联系客服")
@@ -10199,6 +10249,9 @@ async def pixel_get_job(job_id: str):
                         if "sheerid" in (row_via or ""):
                             recover_cost = float(pixel_cfg.get("sheeridCost", 3.0))
                             recover_mode = "sheerid"
+                        elif row_via == "pixel_g3m":
+                            recover_cost = float(pixel_cfg.get("g3mCost", g3m.DEFAULT_COST))
+                            recover_mode = "g3m"
                         elif "three_month" in (row_via or "") or "3month" in (row_via or "") or "xiaomi" in (row_via or ""):
                             recover_cost = float(pixel_cfg.get("threeMonthCost", 2.5))
                             recover_mode = "xiaomi_3m"
@@ -10222,6 +10275,8 @@ async def pixel_get_job(job_id: str):
         mode_val = ctx.get("mode", "") or data.get("mode", "")
         if mode_val == "sheerid":
             sse_source = "pixel_sheerid"
+        elif mode_val == "g3m":
+            sse_source = "pixel_g3m"
         elif _is_three_month_mode(mode_val):
             sse_source = "pixel_three_month"
         elif mode_val == "jio":
@@ -10251,6 +10306,8 @@ async def pixel_get_job(job_id: str):
             result = _finalize_user_success(job_id, user_id, cost, success_text, via=sse_source, email=email)
             if is_sheerid:
                 display_success_msg = "✅ SheerID 验证成功"
+            elif mode_val == "g3m":
+                display_success_msg = "✅ G3M 订阅成功"
             elif is_three_month:
                 display_success_msg = "✅ 3-Month 订阅成功（补偿确认）" if result.get("reconciled") else "✅ 3-Month 订阅成功"
             elif is_jio:
@@ -10374,7 +10431,9 @@ async def pixel_get_job(job_id: str):
                     recovered_cost = db_row["cost"] if "cost" in db_row.keys() else 0
                     if not recovered_cost or recovered_cost <= 0:
                         row_via = db_row["via"] if "via" in db_row.keys() else ""
-                        if "three_month" in (row_via or "") or "3month" in (row_via or "") or "xiaomi" in (row_via or ""):
+                        if row_via == "pixel_g3m":
+                            recovered_cost = float(pixel_cfg.get("g3mCost", g3m.DEFAULT_COST))
+                        elif "three_month" in (row_via or "") or "3month" in (row_via or "") or "xiaomi" in (row_via or ""):
                             recovered_cost = float(pixel_cfg.get("threeMonthCost", 2.5))
                         elif "jio" in (row_via or ""):
                             recovered_cost = float(pixel_cfg.get("jioCost", 2.0))
@@ -10386,7 +10445,7 @@ async def pixel_get_job(job_id: str):
                 if upstream_status == "success":
                     url = data.get("url", "")
                     result_msg = data.get("result_msg", "")
-                    row_via_lower = (db_row.get("via", "") if db_row else "").lower()
+                    row_via_lower = ((db_row["via"] or "") if db_row else "").lower()
                     is_three_month = ("three_month" in row_via_lower) or ("3month" in row_via_lower) or ("xiaomi" in row_via_lower) or _is_three_month_mode(data.get("mode")) or ("3-Month" in result_msg)
                     is_jio = ("jio" in row_via_lower) or ("激活成功" in result_msg)
                     if is_three_month:
@@ -10452,6 +10511,8 @@ async def pixel_confirm_job(job_id: str, authorization: Optional[str] = Header(N
     mode_val = ctx.get("mode", "") or data.get("mode", "")
     if mode_val == "sheerid":
         sse_source = "pixel_sheerid"
+    elif mode_val == "g3m":
+        sse_source = "pixel_g3m"
     elif _is_three_month_mode(mode_val):
         sse_source = "pixel_three_month"
     elif mode_val == "jio":
@@ -10471,6 +10532,9 @@ async def pixel_confirm_job(job_id: str, authorization: Optional[str] = Header(N
             success_text = f"✅ SheerID 验证成功: {url}" if url else f"✅ {result_msg or 'SheerID 验证成功'}"
             display_confirm_msg = "✅ SheerID 验证成功（补偿确认）"
             display_normal_msg = "✅ SheerID 验证成功"
+        elif mode_val == "g3m":
+            success_text = display_normal_msg = "✅ G3M 订阅成功"
+            display_confirm_msg = "✅ G3M 订阅成功（补偿确认）"
         elif is_three_month:
             success_text = f"✅ 3-Month 订阅成功: {url}" if url else f"✅ {result_msg or '3-Month 订阅成功'}"
             display_confirm_msg = "✅ 3-Month 订阅成功（补偿确认）"
@@ -10523,6 +10587,8 @@ async def pixel_cancel_job(job_id: str, authorization: Optional[str] = Header(No
     mode_val = ctx.get("mode", "")
     if mode_val == "sheerid":
         sse_source = "pixel_sheerid"
+    elif mode_val == "g3m":
+        sse_source = "pixel_g3m"
     elif _is_three_month_mode(mode_val):
         sse_source = "pixel_three_month"
     elif mode_val == "jio":
@@ -10548,7 +10614,7 @@ async def pixel_cancel_job(job_id: str, authorization: Optional[str] = Header(No
                 except Exception:
                     pass
             _via = _row["via"] if "via" in _row.keys() else ""
-            if _via in ("pixel", "pixel_auto", "pixel_jio", "pixel_three_month", "pixel_sheerid"):
+            if _via in ("pixel", "pixel_auto", "pixel_jio", "pixel_three_month", "pixel_g3m", "pixel_sheerid"):
                 sse_source = _via
             if "cost" in _row.keys() and _row["cost"] is not None:
                 cost = float(_row["cost"])
@@ -10821,7 +10887,7 @@ async def admin_recover_timeout_jobs(authorization: Optional[str] = Header(None)
            WHERE status = 'failed'
              AND timestamp >= ?
              AND (message LIKE '%排队超时%' OR message LIKE '%轮询超时%' OR message LIKE '%运行%超时%')
-             AND (via IN ('pixel', 'pixel_auto', 'pixel_jio') OR via = '')
+             AND (via IN ('pixel', 'pixel_auto', 'pixel_jio', 'pixel_g3m') OR via = '')
            ORDER BY rowid DESC""",
         (today,)
     ).fetchall()
@@ -10928,7 +10994,10 @@ async def admin_recover_timeout_jobs(authorization: Optional[str] = Header(None)
                     if user_id:
                         # Restore context
                         row_via = row.get("via") or ""
-                        if "three_month" in row_via or "3month" in row_via or "xiaomi" in row_via:
+                        if row_via == "pixel_g3m":
+                            recover_cost = float(pixel_cfg.get("g3mCost", g3m.DEFAULT_COST))
+                            recover_mode = "g3m"
+                        elif "three_month" in row_via or "3month" in row_via or "xiaomi" in row_via:
                             recover_cost = float(pixel_cfg.get("threeMonthCost", 2.5))
                             recover_mode = "xiaomi_3m"
                         elif "jio" in row_via:
@@ -10971,7 +11040,9 @@ async def admin_recover_timeout_jobs(authorization: Optional[str] = Header(None)
                                     cost = ctx.get("cost", 0)
                                     em = ctx.get("email", "")
                                     mode_rec = ctx.get("mode", "")
-                                    if mode_rec == "jio":
+                                    if mode_rec == "g3m":
+                                        sse_src = "pixel_g3m"
+                                    elif mode_rec == "jio":
                                         sse_src = "pixel_jio"
                                     elif mode_rec == "auto":
                                         sse_src = "pixel_auto"

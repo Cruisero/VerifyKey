@@ -8770,6 +8770,10 @@ async def get_service_status(manual_only: bool = False):
 
     return {
         "showLiveStatus": config.get("features", {}).get("showLiveStatus", True),
+        "tipsInline": {
+            "enabled": config.get("tipsInline", {}).get("enabled", True),
+            "content": config.get("tipsInline", {}).get("content", ""),
+        },
         "upixel": {
             "available": upixel_ok, "reason": upixel_reason,
             "normalAvailable": standard_available,

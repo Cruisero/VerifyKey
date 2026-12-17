@@ -110,7 +110,17 @@ export default function Verify() {
     const resultItemRefs = useRef({});
 
     // Tips inline state (loaded from config)
-    const [tipsContent, setTipsContent] = useState(null);
+    const [tips, setTips] = useState(null);
+    const [dismissedTip, setDismissedTip] = useState(() => {
+        try { return sessionStorage.getItem('onepass-dismissed-tip'); }
+        catch { return null; }
+    });
+    const tipsContent = tips?.content?.trim() || '';
+    const showTips = tips?.enabled !== false && !!tipsContent && dismissedTip !== tipsContent;
+    const dismissTips = () => {
+        setDismissedTip(tipsContent);
+        try { sessionStorage.setItem('onepass-dismissed-tip', tipsContent); } catch {}
+    };
 
     // Feature flags (loaded from config)
     const [showSubscriptionTool, setShowSubscriptionTool] = useState(false);
@@ -360,9 +370,7 @@ export default function Verify() {
                 const res = await fetch(`${API_BASE}/api/config`);
                 if (res.ok) {
                     const data = await res.json();
-                    if (data.tipsInline?.content) {
-                        setTipsContent(data.tipsInline.content);
-                    }
+                    if (data.tipsInline) setTips(prev => prev ?? data.tipsInline);
                     if (data.features?.showSubscriptionTool !== undefined) {
                         setShowSubscriptionTool(!!data.features.showSubscriptionTool);
                     }
@@ -408,6 +416,7 @@ export default function Verify() {
                 setServiceStatus(data);
                 setStatusCheck('ready');
                 setShowLiveStatus(data.showLiveStatus !== false);
+                if (data.tipsInline) setTips(data.tipsInline);
                 try {
                     localStorage.setItem('onepass_service_status', JSON.stringify(data));
                 } catch {}
@@ -3420,7 +3429,7 @@ export default function Verify() {
                         </div>
                     )}
                     {/* Dashboard Content - Live Status (pixel tab only) */}
-                    {serviceTab === 'pixel' && (
+                    {serviceTab === 'pixel' && (showLiveStatus || showTips) && (
                         <div className="live-status-section card">
                             {showLiveStatus && (
                                 <>
@@ -3467,10 +3476,10 @@ export default function Verify() {
                                     </div>
                                 </>
                             )}
-                            <div className="tips-inline">
-                                <div className="tips-content">
-                                    {tipsContent ? (
-                                        tipsContent.split('\n').filter(line => line.trim()).map((line, i) => (
+                            {showTips && (
+                                <aside className="tips-inline">
+                                    <div className="tips-content">
+                                        {tipsContent.split('\n').filter(line => line.trim()).map((line, i) => (
                                             <p key={i}>
                                                 {line.split(/(https?:\/\/[^\s]+)/g).map((part, j) =>
                                                     /^https?:\/\//.test(part)
@@ -3478,16 +3487,16 @@ export default function Verify() {
                                                         : part
                                                 )}
                                             </p>
-                                        ))
-                                    ) : (
-                                        <>
-                                            <p>{t('defaultTip1')}</p>
-                                            <p>{t('defaultTip2')}</p>
-                                            <p>{t('defaultTip3')}</p>
-                                        </>
-                                    )}
-                                </div>
-                            </div>
+                                        ))}
+                                    </div>
+                                    <button type="button" className="tips-dismiss" onClick={dismissTips}
+                                        aria-label={t('dismissTips')} title={t('dismissTips')}>
+                                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                            <path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+                                        </svg>
+                                    </button>
+                                </aside>
+                            )}
                         </div>
                     )}
 

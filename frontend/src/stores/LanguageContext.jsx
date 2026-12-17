@@ -581,6 +581,7 @@ https://services.sheerid.com/verify/...?verificationId=699528d723c407520aeadc45
 
         // Maintenance Page
         underMaintenance: '维护中',
+        dismissTips: '本次浏览不再显示此提示',
         serviceOperational: '正常运行',
         serviceChecking: '检测中',
         serviceUnknown: '状态未知',
@@ -1181,6 +1182,7 @@ Failed verification does not consume quota.`,
 
         // Maintenance Page
         underMaintenance: 'Under Maintenance',
+        dismissTips: 'Dismiss this tip for this session',
         serviceOperational: 'Operational',
         serviceChecking: 'Checking',
         serviceUnknown: 'Status unknown',

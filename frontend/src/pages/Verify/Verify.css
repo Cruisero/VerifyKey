@@ -4933,3 +4933,22 @@
         justify-content: flex-end;
     }
 }
+
+.tips-inline:only-child { border-top: 0; }
+.tips-inline .tips-content { min-width: 0; overflow-wrap: anywhere; }
+.tips-dismiss {
+    display: grid;
+    place-items: center;
+    flex: 0 0 32px;
+    height: 32px;
+    margin: -5px -5px 0 auto;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+.tips-dismiss:hover, .tips-dismiss:focus-visible {
+    color: var(--text-primary);
+    background: var(--bg-secondary);
+}

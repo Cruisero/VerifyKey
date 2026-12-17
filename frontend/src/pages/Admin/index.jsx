@@ -3528,10 +3528,11 @@ export default function Admin() {
     const [annSaving, setAnnSaving] = useState(false);
     const [annSaved, setAnnSaved] = useState(false);
 
-    // Tips inline state
-    const [tipsContent, setTipsContent] = useState('在 one.google.com/ai-student 的蓝色按钮上右键复制链接，不要点进去！建议用无痕窗口登录账户获取。\n如果验证链接中 verificationId= 后面是空的，建议直接换号。\n一次消耗一个配额，成功后自动扣除。');
+    const [tipsDraft, setTipsDraft] = useState(null);
     const [tipsSaving, setTipsSaving] = useState(false);
-    const [tipsSaved, setTipsSaved] = useState(false);
+    const [tipsNotice, setTipsNotice] = useState('');
+    const tipsEnabled = config?.tipsInline?.enabled !== false;
+    const tipsContent = tipsDraft ?? config?.tipsInline?.content ?? '';
 
     // Gemini Tutorial Mode state
     const [geminiTutorialMode, setGeminiTutorialMode] = useState('sheerid');
@@ -3907,9 +3908,6 @@ export default function Admin() {
                     .then(res => res.ok ? res.json() : null)
                     .then(data => {
                         if (!data) return;
-                        if (data.tipsInline?.content) {
-                            setTipsContent(data.tipsInline.content);
-                        }
                         if (data.geminiTutorialMode) {
                             setGeminiTutorialMode(data.geminiTutorialMode);
                         }
@@ -3974,32 +3972,71 @@ export default function Admin() {
         finally { setAnnSaving(false); }
     };
 
-    const handleSaveTips = async () => {
+    const saveTips = async (changes) => {
+        if (!config || tipsSaving || !can('manage_config')) return;
         setTipsSaving(true);
-        setTipsSaved(false);
+        setTipsNotice('');
         try {
             const token = user?.token || localStorage.getItem('verifykey-token');
             const res = await fetch(`${API_BASE}/api/config`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
+                    Authorization: `Bearer ${token}`,
                 },
-                body: JSON.stringify({ tipsInline: { content: tipsContent } })
+                body: JSON.stringify({ tipsInline: changes }),
             });
-            if (res.ok) {
-                setTipsSaved(true);
-                setTimeout(() => setTipsSaved(false), 2000);
-            } else {
-                const err = await res.json();
-                alert(err.error || '保存失败');
-            }
-        } catch (e) {
-            alert('保存失败: ' + e.message);
+            if (!res.ok || !(await res.json()).success) throw new Error('Save failed');
+            setConfig(prev => ({ ...prev, tipsInline: { ...prev.tipsInline, ...changes } }));
+            if ('content' in changes) setTipsDraft(null);
+            setTipsNotice('content' in changes ? '文案已保存' : '显示设置已保存');
+        } catch {
+            setTipsNotice('保存失败，请重试');
         } finally {
             setTipsSaving(false);
         }
     };
+
+    const tipsEditor = can('manage_config') && (
+        <section className="settings-section card">
+            <div className="live-status-controls">
+                <h3 style={{ margin: 0 }}>💡 首页底部提示</h3>
+                <button
+                    type="button"
+                    className="live-status-toggle"
+                    role="switch"
+                    aria-label="前台显示首页底部提示"
+                    aria-checked={tipsEnabled}
+                    disabled={!config || tipsSaving}
+                    onClick={() => saveTips({ enabled: !tipsEnabled })}
+                >
+                    <span className="live-status-track" aria-hidden="true" />
+                    {!config ? '加载中…' : tipsEnabled ? '前台显示' : '前台已隐藏'}
+                </button>
+            </div>
+            <p className="live-status-note">
+                每行一条，支持网址。开关自动保存，关闭后保留文案。保存空白文案会隐藏提示。
+            </p>
+            <textarea
+                className="input textarea"
+                aria-label="首页提示文案"
+                value={tipsContent}
+                disabled={!config || tipsSaving}
+                onChange={e => { setTipsDraft(e.target.value); setTipsNotice(''); }}
+                rows={4}
+                style={{ width: '100%', resize: 'vertical', lineHeight: 1.6 }}
+                placeholder="输入提示内容，每行一条…"
+            />
+            <div className="live-status-controls" style={{ marginTop: 12 }}>
+                <span role="status">{tipsSaving ? '保存中…' : tipsNotice}</span>
+                <button type="button" className="btn btn-primary"
+                    onClick={() => saveTips({ content: tipsContent })}
+                    disabled={!config || tipsSaving || tipsDraft === null}>
+                    保存提示文案
+                </button>
+            </div>
+        </section>
+    );
 
     const handleSaveTutorialMode = async () => {
         setTutorialModeSaving(true);
@@ -6087,6 +6124,8 @@ export default function Admin() {
                                 )}
                             </div>
 
+                            {tipsEditor}
+
                             {/* Controls */}
                             <div className="settings-section card">
                                 <h3>➕ 添加记录</h3>
@@ -6878,68 +6917,7 @@ export default function Admin() {
                                 </div>
                             </div>
 
-                            {/* Tips Inline Config Card */}
-                            <div className="settings-section card" style={{ overflow: 'hidden', padding: 0 }}>
-                                <div style={{
-                                    padding: '14px 20px',
-                                    background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
-                                    borderBottom: '1px solid #bfdbfe',
-                                    display: 'flex', alignItems: 'center', gap: '10px'
-                                }}>
-                                    <span style={{ fontSize: '20px' }}>💡</span>
-                                    <h3 style={{ margin: 0, fontSize: '16px', color: '#1e40af' }}>页面提示文案配置</h3>
-                                    <span style={{ fontSize: '12px', color: '#60a5fa', marginLeft: 'auto' }}>显示在验证页面底部</span>
-                                </div>
-
-                                <div style={{ padding: '20px' }}>
-                                    <textarea
-                                        className="input textarea"
-                                        value={tipsContent}
-                                        onChange={(e) => setTipsContent(e.target.value)}
-                                        rows={4}
-                                        style={{
-                                            width: '100%', fontSize: '14px', boxSizing: 'border-box',
-                                            resize: 'vertical', minHeight: '80px', lineHeight: '1.6'
-                                        }}
-                                        placeholder="输入提示内容，每行一条..."
-                                    />
-                                </div>
-
-                                <div style={{
-                                    display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '12px',
-                                    padding: '16px 20px',
-                                    borderTop: '1px solid var(--border-color, #e2e8f0)',
-                                    background: 'var(--bg-secondary, #f8fafc)'
-                                }}>
-                                    {tipsSaved && (
-                                        <span style={{
-                                            color: '#10b981', fontSize: '13px', fontWeight: 500,
-                                            display: 'flex', alignItems: 'center', gap: '4px',
-                                            animation: 'fadeIn 0.3s ease'
-                                        }}>
-                                            <span>✓</span> 已保存
-                                        </span>
-                                    )}
-                                    <button
-                                        onClick={handleSaveTips}
-                                        disabled={tipsSaving}
-                                        style={{
-                                            padding: '8px 24px', borderRadius: '8px', border: 'none',
-                                            cursor: tipsSaving ? 'not-allowed' : 'pointer',
-                                            fontSize: '14px', fontWeight: 600, color: '#fff',
-                                            background: 'linear-gradient(135deg, #3b82f6, #2563eb)',
-                                            boxShadow: '0 2px 8px rgba(59,130,246,0.3)',
-                                            transition: 'all 0.2s ease',
-                                            opacity: tipsSaving ? 0.7 : 1,
-                                            display: 'flex', alignItems: 'center', gap: '6px'
-                                        }}
-                                    >
-                                        {tipsSaving ? (
-                                            <><span className="loading-spinner small" /> 保存中...</>
-                                        ) : '保存提示文案'}
-                                    </button>
-                                </div>
-                            </div>
+                            {tipsEditor}
 
                             {/* Gemini Tutorial Mode Config Card */}
                             <div className="settings-section card" style={{ overflow: 'hidden', padding: 0 }}>
